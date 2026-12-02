@@ -171,6 +171,36 @@ def _stream_view(streams: Any) -> tuple[np.ndarray, int, int]:
     return view.astype(np.float64, copy=False), int(view.shape[1]), int(view.shape[2])
 
 
+def paired_raw_safety_gate(
+    candidate_raw: Mapping[str, Any],
+    baseline_raw: Mapping[str, Any],
+    *,
+    speed_ratio: float = 1.5,
+    acceleration_ratio: float = 2.0,
+    jerk_ratio: float = 2.0,
+) -> dict[str, Any]:
+    """Apply the fixed native raw-safety ratios without smoothing or caps."""
+    if not candidate_raw.get("finite", False) or not baseline_raw.get("finite", False):
+        return {"status": "failed_safety", "reasons": ["nonfinite_body"]}
+    c_speed = candidate_raw.get("speed_p95")
+    b_speed = baseline_raw.get("speed_p95")
+    c_acc = candidate_raw.get("acceleration_raw", {}).get("p95")
+    b_acc = baseline_raw.get("acceleration_raw", {}).get("p95")
+    c_jerk = candidate_raw.get("jerk_raw", {}).get("p95")
+    b_jerk = baseline_raw.get("jerk_raw", {}).get("p95")
+    ratios = {
+        "speed": float(c_speed / max(float(b_speed), EPS)) if c_speed is not None and b_speed is not None else None,
+        "acceleration": float(c_acc / max(float(b_acc), EPS)) if c_acc is not None and b_acc is not None else None,
+        "jerk": float(c_jerk / max(float(b_jerk), EPS)) if c_jerk is not None and b_jerk is not None else None,
+    }
+    limits = {"speed": float(speed_ratio), "acceleration": float(acceleration_ratio), "jerk": float(jerk_ratio)}
+    reasons = [name for name, value in ratios.items() if value is not None and value > limits[name]]
+    missing = [name for name, value in ratios.items() if value is None]
+    if missing:
+        reasons.extend(f"missing_{name}_ratio" for name in missing)
+    return {"status": "pass" if not reasons else "failed_safety", "ratios": ratios, "limits": limits, "reasons": reasons}
+
+
 def stream_metrics(streams: Any, *, tolerance: float = 1e-9,
                    rgb_channels: Sequence[int] | None = None,
                    brightness_channels: Sequence[int] | None = None) -> dict[str, Any]:

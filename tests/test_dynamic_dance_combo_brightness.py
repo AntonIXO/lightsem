@@ -1,12 +1,15 @@
+import hashlib
+import json
 import unittest
 
 import numpy as np
+import pytest
 
 from lightsem.conductor.body_transfer_v2 import make_outputs, map_body
 from lightsem.conductor.body_transfer_v2.common import REFERENCE
 from lightsem.conductor.body_transfer import compile_intent, TransferConfig
 from lightsem.experiments.dynamic_dance_combo.brightness import (
-    apply_brightness, historical_envelope, historical_six_head_dimmers,
+    apply_brightness, historical_envelope, historical_six_head_dimmers, load_verified_loudness,
 )
 
 
@@ -14,6 +17,28 @@ def curve(seconds=8., quiet_until=3.):
     times = np.arange(1, round(seconds*10)+1)/10
     levels = np.where(times < quiet_until, -60., -15.)
     return {"time": times, "momentary": levels.copy(), "short_term": levels.copy()}
+
+
+def test_verified_loudness_receipt_follows_relocated_array(tmp_path):
+    audio = tmp_path / "input.wav"
+    audio.write_bytes(b"source")
+    arrays = tmp_path / "loudness.npz"
+    np.savez(arrays, **curve())
+    receipt = tmp_path / "loudness.json"
+    payload = {
+        "audio_sha256": hashlib.sha256(audio.read_bytes()).hexdigest(),
+        "path": str(tmp_path / "old" / arrays.name),
+        "sha256": hashlib.sha256(arrays.read_bytes()).hexdigest(),
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
+    receipt.write_text(json.dumps({"payload": payload, "sha256": digest.hexdigest()}))
+
+    levels, identity = load_verified_loudness(receipt, audio)
+    np.testing.assert_array_equal(levels["momentary"], curve()["momentary"])
+    assert identity["path"] == str(arrays)
+    arrays.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="arrays changed"):
+        load_verified_loudness(receipt, audio)
 
 
 class HistoricalBrightnessTests(unittest.TestCase):

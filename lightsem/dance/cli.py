@@ -68,14 +68,18 @@ def do_render(args):
                 break
             retry += 1
     body, _, music, config, generation = _generate(args, root)
-    if generation['status'] in {'failure_diagnostic', 'unqualified'}:
-        raise RuntimeError(f"Refusing to render generation with status {generation['status']}; inspect {root / 'GENERATION.json'}")
+    status = generation.get('status')
+    if status != 'finite_body_ready' or generation.get('raw_safety', {}).get('status') != 'pass':
+        raise RuntimeError(f"Refusing to render generation with status {status} without raw admission; inspect {root / 'GENERATION.json'}")
     counts = {key: getattr(args, key) if getattr(args, key) is not None else value
               for key, value in config['lighting']['counts'].items()}
     if counts['beams'] + counts['lasers'] > 16 or counts['bulbs'] > 128:
         raise RuntimeError('Requested fixture count exceeds the native renderer limit (16 moving, 128 bulbs)')
     ssl_light = None
-    if getattr(args, 'ssl_light', False):
+    use_ssl = getattr(args, 'ssl_light', None)
+    if use_ssl is None:
+        use_ssl = config.get('ssl_light', {}).get('enabled', False) and not (args.d4max or args.d6)
+    if use_ssl:
         spec = dict(config.get('ssl_light', {}))
         checkpoint = getattr(args, 'ssl_light_checkpoint', None) or spec.get('checkpoint')
         if not checkpoint:

@@ -177,12 +177,13 @@ def music_input(audio_path, root, config, *, timeline_path=None, base92_path=Non
         timeline_path = checked_asset(cached['timeline'])
         base92_path = base92_path or checked_asset(cached['base92'])
     else:
-        interpreter = audio_python or config['extraction']['python']
-        command = [str(interpreter), '-m', 'lightsem.dance.extract', '--wav', str(audio_path),
-                   '--root', str(feature_root), '--device', audio_device or config['extraction']['device']]
-        environment = {**os.environ, 'PYTHONPATH': str(REPO), 'PYTHONDONTWRITEBYTECODE': '1'}
-        subprocess.run(command, cwd=REPO, env=environment, check=True)
         timeline_path = feature_root / 'features/timelines/input.npz'
+        if not timeline_path.is_file():
+            interpreter = audio_python or config['extraction']['python']
+            command = [str(interpreter), '-m', 'lightsem.dance.extract', '--wav', str(audio_path),
+                       '--root', str(feature_root), '--device', audio_device or config['extraction']['device']]
+            environment = {**os.environ, 'PYTHONPATH': str(REPO), 'PYTHONDONTWRITEBYTECODE': '1'}
+            subprocess.run(command, cwd=REPO, env=environment, check=True)
     music = MusicTimeline.load(timeline_path)
     validate_music(music, audio_path, config)
     base92_path = Path(base92_path or music.metadata.get('base92', {}).get('path', ''))
@@ -211,7 +212,67 @@ def music_input(audio_path, root, config, *, timeline_path=None, base92_path=Non
                          'stereo_conditioning': stereo_binding}, stereo
 
 
-def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=None, draw_seed=None):
+def prepare_native_section_effort(model, music, base, *, base_waveform_sha256=None):
+    """Compute a learned effort control from authenticated own-song inputs.
+
+    Only the optional effort model consumes this control. Direct cached-body
+    callers must bind Base92 before calling, as music_input does for the CLI.
+    """
+    prior = getattr(model, 'section_effort_prior', None)
+    if prior is None:
+        return None, None
+    base_binding = music.metadata['base92']
+    source = base_waveform_sha256 or base_binding.get('original_waveform_sha256') or base_binding.get('input_sha256')
+    predictor = prior.predictor
+    features = predictor.frame_features(music, base, base_waveform_sha256=source)
+    raw = predictor.sections(*features)
+    control = predictor.curve(raw, len(base), standardized=True)[None]
+    sections = raw.detach().cpu().numpy()
+    native = control.detach().cpu().numpy()
+    return control, {
+        'target': 'overall_log_effort',
+        'source_waveform_sha256': source,
+        'section_seconds': 4,
+        'log_effort_sections': sections,
+        'sections_sha256': sha_array(sections),
+        'native_control_sha256': sha_array(native),
+        'learned_log_sd_coefficients': prior.weights.detach().cpu().tolist(),
+    }
+
+
+def prepare_native_repertoire(model, music, *, base_waveform_sha256=None):
+    """Infer four latent repertoire weights from the authenticated original MuQ clock."""
+    import torch
+    field = getattr(model.flow, 'repertoire_field', None)
+    if field is None:
+        return None, None
+    meta = music.metadata
+    source = meta.get('input_sha256')
+    base = meta.get('base92', {})
+    paired = base.get('original_waveform_sha256') or base.get('input_sha256')
+    muq = meta['muq']
+    recipe = muq['model_receipt']
+    if (len(str(source)) != 64 or meta.get('intervention') is not None or base.get('intervention') is not None or paired != source
+            or (base_waveform_sha256 is not None and base_waveform_sha256 not in (source, meta.get('analyzed_waveform_sha256')))
+            or recipe['model_id'] != 'OpenMuQ/MuQ-large-msd-iter'
+            or recipe['revision'] != '0562a57814f6f8bbd9fdea0a25921a2fce1a841a'
+            or recipe['artifacts']['model.safetensors']['sha256'] != '273febab2be02872c37d2c37e48a9d6c52c1c9392f3eeeabd498efa281ccb7a6'
+            or muq['layer'] != 9 or muq['frame_rate_hz'] != 25):
+        raise ValueError('Invalid waveform, teacher or layer binding for native repertoire')
+    clock = np.asarray(music.muq_time)
+    if len(clock) != len(music.muq) or not np.isfinite(clock).all() or np.any(np.diff(clock) <= 0):
+        raise ValueError('Invalid original MuQ frame clock')
+    with torch.inference_mode():
+        posterior = field.style_posterior.from_muq(music.muq[None])
+    values = posterior.detach().cpu().numpy()
+    return posterior, {'source_waveform_sha256': source, 'muq_frames': len(clock),
+                       'muq_sha256': sha_array(music.muq), 'muq_time_sha256': sha_array(clock),
+                       'classes': ['Classic', 'Folk', 'Mix', 'Street'],
+                       'probabilities': values[0].tolist(), 'control_sha256': sha_array(values)}
+
+
+def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=None, draw_seed=None,
+                base_waveform_sha256=None, quarantine_nonfinite=False):
     import torch
     from lightsem.experiments.dynamic_dance.audio import model_features
     from lightsem.experiments.native_dynamics.evaluation import cpu_noise
@@ -243,6 +304,11 @@ def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=No
         coarse[0, :bins] = (torch.tensor(pooled, device=device) - norms[1][0]) / norms[1][1]
         valid[0, :bins] = True
         noise = cpu_noise(model.flow, max(config['noise_reference_frames'], n), seed)[:, :n].contiguous().to(device)
+        effort, effort_info = prepare_native_section_effort(model, music, base, base_waveform_sha256=base_waveform_sha256)
+        effort_args = {} if effort is None else {'effort_control': effort}
+        repertoire, repertoire_info = prepare_native_repertoire(model, music, base_waveform_sha256=base_waveform_sha256)
+        if repertoire is not None:
+            effort_args['repertoire_control'] = repertoire
         if model.config.stereo_dim:
             stereo_t = (torch.tensor(stereo, device=device) - stereo_mean) / stereo_std
             stereo_pad = np.pad(stereo, ((0, (-n) % 15), (0, 0)))
@@ -253,12 +319,12 @@ def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=No
             coarse_stereo = torch.zeros(1, coarse.shape[1], model.config.stereo_dim, device=device)
             coarse_stereo[0, :bins] = (torch.tensor(stereo_coarse, device=device) - stereo_mean) / stereo_std
             native, plan = model.generate(fine, coarse, valid, torch.arange(n, device=device)[None], noise,
-                                          stereo_context=stereo_t[None], coarse_stereo=coarse_stereo)
+                                          stereo_context=stereo_t[None], coarse_stereo=coarse_stereo, **effort_args)
         else:
-            native, plan = model.generate(fine, coarse, valid, torch.arange(n, device=device)[None], noise)
+            native, plan = model.generate(fine, coarse, valid, torch.arange(n, device=device)[None], noise, **effort_args)
         world = joints_from_features(native)[0].cpu().numpy()
         values = native[0].cpu().numpy()
-    if not np.isfinite(values).all() or not np.isfinite(world).all():
+    if not quarantine_nonfinite and (not np.isfinite(values).all() or not np.isfinite(world).all()):
         raise ValueError('Nonfinite generated native C; no fallback motion is available')
     metadata = {'baseline_id': config['id'], 'checkpoint': identity, 'draw_seed': seed,
                 'noise_reference_frames': max(config['noise_reference_frames'], n),
@@ -267,9 +333,14 @@ def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=No
                 'retiming': False, 'motif_recomposition': False, 'd4max_enabled': False, 'd6_enabled': False,
                 'muq': music.metadata['muq'],
                 'quiet_gradient_fix_in_checkpoint': identity.get('quiet_gradient_fix_in_checkpoint')}
+    if effort_info is not None:
+        metadata['section_effort'] = {k: v for k, v in effort_info.items() if k != 'log_effort_sections'}
+    if repertoire_info is not None:
+        metadata['repertoire'] = repertoire_info
     body = DanceResult(time=np.arange(n) / 30., world=world, native=values,
                        contacts=values[:, -4:], metadata=metadata)
-    return body, extra, {'time': (np.arange(bins) * 15 + 7) / 30,
+    effort_trace = {} if effort_info is None else {'section_effort': effort_info['log_effort_sections']}
+    return body, extra, {**effort_trace, 'time': (np.arange(bins) * 15 + 7) / 30,
                          'conditioning': plan['conditioning'][0, :bins].cpu().numpy(),
                          'planner_context_bins': planner_bins,
                          'stereo_attention_window_frames': (
@@ -290,6 +361,51 @@ def classify_generation_status(config, metrics):
     if isinstance(qualification_status, str) and 'unqualified' in qualification_status.lower():
         return 'unqualified'
     return 'finite_body_ready'
+
+
+def _admit_native_source(source, music, base, stereo, audio_path, root, device, config):
+    from .raw_safety import archived_reference, raw_gate
+    selected, _ = load_config()
+    # Keep the pre-promotion motion reference for every V13 input, including new songs.
+    reference_pin = selected.get('raw_reference_config')
+    if reference_pin is not None:
+        reference_path = checked_asset(reference_pin, REPO / reference_pin['path'])
+        selected, _ = load_config(reference_path)
+    meta = source.metadata
+    is_selected = (meta['checkpoint']['sha256'] == selected['checkpoint']['sha256']
+                   and all(config.get(k) == selected.get(k) for k in ('stereo_conditioning', 'muq')))
+    if not np.array_equal(source.time, music.time):
+        return {'status': 'rejected_raw_safety', 'reason': 'source_music_clock_mismatch'}
+    archived = archived_reference(selected, source, is_selected=is_selected)
+    if archived is not None:
+        world, provenance = archived
+    elif is_selected:
+        return raw_gate(source.world)
+    else:
+        # Only weights may vary. Verify teacher inputs against the active
+        # definition even if the alternate config pins its own manifest.
+        binding = meta['audio']
+        validate_music(music, audio_path, selected)
+        stereo_pin = binding.get('stereo_conditioning') or {}
+        selected_stereo, _ = load_stereo_context(audio_path, music, selected,
+                                                 automatic_manifest=stereo_pin.get('manifest'))
+        if (selected_stereo is None) != (stereo is None) or not np.array_equal(selected_stereo, stereo):
+            return {'status': 'unqualified', 'reason': 'selected_and_candidate_teacher_inputs_differ'}
+        reference_config = {**selected, 'noise_reference_frames': meta['noise_reference_frames']}
+        reference, _, _, _ = native_body(music, base, reference_config, stereo=stereo, device=device,
+                                         draw_seed=meta['draw_seed'], base_waveform_sha256=binding['audio_sha256'])
+        reference.metadata.update(audio=binding)
+        ref_path = root / 'reference/body.npz'
+        reference.save(ref_path)
+        reference = DanceResult.load(ref_path)
+        if meta['noise_sha256'] != reference.metadata['noise_sha256'] or not np.array_equal(source.time, reference.time):
+            return {'status': 'unqualified', 'reason': 'selected_and_candidate_noise_or_clock_differs'}
+        world = reference.world
+        provenance = {'role': 'selected_native_c', 'source': 'fresh_matched_forward',
+                      'path': str(ref_path), 'sha256': sha(ref_path),
+                      'checkpoint_sha256': reference.metadata['checkpoint']['sha256'],
+                      'noise_sha256': reference.metadata['noise_sha256']}
+    return {**raw_gate(source.world, world, check_peaks=True), 'reference': provenance}
 
 
 def d6_prediction(extra, config, *, device='cpu', checkpoint=None):
@@ -361,8 +477,10 @@ def generate(audio_path, root, *, baseline_config=None, d4max=False, d6=False, d
     audio_path = Path(audio_path).expanduser().resolve(); root = Path(root).expanduser().resolve()
     config, config_path = load_config(baseline_config) if baseline_config else load_config()
     checked_asset(config['checkpoint'], checkpoint)
+    d6_identity = None
     if d6:
-        checked_asset(config['addons']['d6']['checkpoint'], d6_checkpoint)
+        spec = config['addons']['d6']['checkpoint']
+        d6_identity = {'path': str(checked_asset(spec, d6_checkpoint)), 'sha256': spec['sha256']}
     if root.exists():
         raise FileExistsError(f'Run directory exists; preserve it and choose another --out: {root}')
     root.mkdir(parents=True)
@@ -373,10 +491,36 @@ def generate(audio_path, root, *, baseline_config=None, d4max=False, d6=False, d
         lock = accelerator_lock() if device.startswith('cuda') else nullcontext()
         with lock:
             source, extra, native_plan, identity = native_body(music, base, config, stereo=stereo, device=device,
-                                                             checkpoint=checkpoint, draw_seed=draw_seed)
+                                                             checkpoint=checkpoint, draw_seed=draw_seed,
+                                                             base_waveform_sha256=binding['audio_sha256'],
+                                                             quarantine_nonfinite=True)
+            source.metadata.update(audio=binding, d6_checkpoint=d6_identity)
+            source_path = root / 'source/body.npz'
+            try:
+                source.save(source_path)
+            except ValueError as error:
+                # DanceResult refuses invalid arrays. Keep the actual output
+                # separately so it cannot masquerade as a valid DanceResult.
+                source_path = root / 'source/rejected_raw.npz'
+                source_path.parent.mkdir(exist_ok=True)
+                with source_path.open('xb') as stream:
+                    np.savez_compressed(stream, time=source.time, world=source.world,
+                                        native=source.native, contacts=source.contacts)
+                admission = {'status': 'rejected_raw_safety', 'reason': str(error)}
+            else:
+                source = DanceResult.load(source_path)
+                try:
+                    admission = _admit_native_source(source, music, base, stereo, audio_path, root, device, config)
+                except (OSError, ValueError, KeyError) as error:
+                    admission = {'status': 'unqualified', 'reason': f'Raw admission unavailable: {error}'}
+            if admission['status'] != 'pass':
+                write_json(root / 'GENERATION.json', {
+                    'status': admission['status'], 'raw_safety': admission, 'audio': binding,
+                    'checkpoint': identity, 'baseline_id': config['id'], 'source_body': str(source_path),
+                    'source_body_sha256': sha(source_path), 'noise_sha256': source.metadata['noise_sha256'],
+                    'draw_seed': source.metadata['draw_seed'], 'baseline_config_sha256': sha(config_path)})
+                raise ValueError(f"Native body {admission['status']}; inspect {root / 'GENERATION.json'}")
             telemetry, d6_identity = d6_prediction(extra, config, device=device, checkpoint=d6_checkpoint) if d6 else (None, None)
-        source.metadata.update(audio=binding, d6_checkpoint=d6_identity)
-        source.save(root / 'source/body.npz')
         result, plan = modify_body(source, music, config, d4max=d4max, d6=d6, telemetry=telemetry)
         if native_plan:
             native_diagnostics = {
@@ -384,6 +528,8 @@ def generate(audio_path, root, *, baseline_config=None, d4max=False, d6=False, d
                 'native_planner_conditioning': np.asarray(native_plan['conditioning']),
                 'native_planner_context_bins': int(native_plan['planner_context_bins']),
             }
+            if 'section_effort' in native_plan:
+                native_diagnostics['native_section_effort_log_rms'] = native_plan['section_effort']
             if native_plan['stereo_attention_window_frames'] is not None:
                 native_diagnostics['native_stereo_attention_window_frames'] = int(
                     native_plan['stereo_attention_window_frames'])
@@ -403,7 +549,7 @@ def generate(audio_path, root, *, baseline_config=None, d4max=False, d6=False, d
                   'audio': binding, 'checkpoint': identity, 'd4max': d4max, 'd6': d6, 'muq_required': True,
                   'd6_checkpoint': d6_identity, 'raw_body': metrics, 'body_sha256': sha(root / 'body.npz'),
                   'source_body_sha256': sha(root / 'source/body.npz'),
-                  'status': status, 'qualification_status': qualification_status,
+                  'status': status, 'qualification_status': qualification_status, 'raw_safety': admission,
                   'musical_superiority_claim': False,
                   'quiet_gradient_fix_in_checkpoint': identity.get('quiet_gradient_fix_in_checkpoint')}
         write_json(root / 'GENERATION.json', report)

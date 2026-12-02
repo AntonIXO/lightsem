@@ -1,6 +1,7 @@
 """Baseline wiring, waveform/encoder binding and independent optional modifiers."""
 import argparse
 import copy
+import json
 from pathlib import Path
 
 import numpy as np
@@ -194,3 +195,21 @@ def test_native_body_grows_planner_context_for_long_songs(monkeypatch):
     }
     assert plan['planner_context_bins'] == expected_bins
     assert len(body.time) == frames
+
+
+def test_research_checkpoint_can_be_selected_without_an_extra_effort_head(tmp_path):
+    config, default_path = load_config()
+    config.update(status='research_candidate', qualification={'status': 'diagnostic_only'})
+    candidate = tmp_path / 'candidate.json'
+    candidate.write_text(json.dumps(config))
+
+    loaded, path = load_config(candidate)
+    assert path == candidate
+    assert loaded['checkpoint'] == config['checkpoint']
+    assert loaded['qualification']['status'] == 'diagnostic_only'
+    assert load_config(default_path)[0]['status'] == 'user_selected_motion_baseline'
+
+    for key in ('checkpoint', 'effort_change_checkpoint'):
+        candidate.write_text(json.dumps({**config, key: {'path': 'weights.pt'}}))
+        with pytest.raises(ValueError, match='pinned checkpoint'):
+            load_config(candidate)

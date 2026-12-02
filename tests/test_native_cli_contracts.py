@@ -43,13 +43,14 @@ def _render_args(tmp_path: Path) -> Namespace:
     )
 
 
-def test_do_render_refuses_failure_diagnostic_before_mapping_or_encoding(tmp_path, monkeypatch):
+@pytest.mark.parametrize('status', ['failure_diagnostic', 'rejected_raw_safety', 'finite_body_ready'])
+def test_do_render_requires_raw_admission_before_mapping_or_encoding(tmp_path, monkeypatch, status):
     """A failed native body must stop before any DMX or video side effects."""
 
     args = _render_args(tmp_path)
     args.wav.write_bytes(b"test audio placeholder")
     config = {"lighting": {"counts": {"beams": 8, "lasers": 5, "bulbs": 50}}}
-    generation = {"baseline_id": "fixed_c", "status": "failure_diagnostic"}
+    generation = {"baseline_id": "fixed_c", "status": status}
 
     monkeypatch.setattr(
         cli,
@@ -66,7 +67,7 @@ def test_do_render_refuses_failure_diagnostic_before_mapping_or_encoding(tmp_pat
     monkeypatch.setattr("lightsem.dance.lighting.map_lights", unexpected_map)
     monkeypatch.setattr("lightsem.dance.render.render_video", unexpected_render)
 
-    with pytest.raises((RuntimeError, ValueError), match="(?i)failure|unqualified|diagnostic"):
+    with pytest.raises(RuntimeError, match="Refusing to render"):
         cli.do_render(args)
 
     assert not args.out.exists(), "a rejected generation must not leave media behind"
@@ -152,3 +153,66 @@ def test_lighting_rejects_shifted_native_body_clock():
     )
     with pytest.raises(ValueError, match="clock"):
         _validate_body_for_lighting(body, end_time=0.5)
+
+
+@pytest.mark.parametrize('fault', ['explosive', 'teleport', 'nonfinite', 'wrong_draw'])
+def test_native_admission_preserves_failed_raw_before_addons(tmp_path, monkeypatch, fault):
+    """A different checkpoint must pass the matched raw boundary before D4 or D6."""
+    import json
+    from types import SimpleNamespace
+    from lightsem.dance import pipeline
+    from lightsem.experiments.dynamic_dance.contracts import DanceResult
+
+    active = {'checkpoint': {'sha256': 'A'}, 'id': 'selected', 'cached_tracks': {},
+              'addons': {'d6': {'checkpoint': {'sha256': 'D'}}}}
+    alternative = {**active, 'checkpoint': {'sha256': 'B'}, 'id': 'alternative'}
+    config_path = tmp_path / 'candidate.json'
+    config_path.write_text('{}')
+    monkeypatch.setattr(pipeline, 'load_config', lambda *args: (alternative if args else active, config_path))
+    monkeypatch.setattr(pipeline, 'checked_asset', lambda *args: config_path)
+    monkeypatch.setattr(pipeline, 'validate_music', lambda *args: None)
+    monkeypatch.setattr(pipeline, 'load_stereo_context', lambda *args, **kw: (None, None))
+    clock = np.arange(120) / 30.
+    music = SimpleNamespace(time=clock)
+    binding = {'audio_sha256': 'a', 'timeline_sha256': 't', 'base92_sha256': 'b'}
+    monkeypatch.setattr(pipeline, 'music_input', lambda *args, **kw: (music, None, binding, None))
+    def native(music, base, config, **kwargs):
+        rng = np.random.default_rng(2)
+        world = rng.normal(size=(len(clock), 22, 3)).astype('float32') * .002
+        candidate = config['id'] == 'alternative'
+        if candidate and fault == 'explosive':
+            world[::2, 1:] += 5
+        if candidate and fault == 'teleport':
+            world[len(clock) // 2, :, 0] += 10.
+        if candidate and fault == 'nonfinite':
+            world[1, 1, 0] = np.nan
+        ident = config['checkpoint']
+        meta = {'checkpoint': ident, 'draw_seed': 7001, 'noise_reference_frames': 8320,
+                'noise_sha256': 'other' if candidate and fault == 'wrong_draw' else 'noise'}
+        result = DanceResult(time=clock, world=world, native=np.zeros((len(clock), 139)),
+                             contacts=np.zeros((len(clock), 4)), metadata=meta)
+        return result, None, None, ident
+    monkeypatch.setattr(pipeline, 'native_body', native)
+    monkeypatch.setattr(pipeline, 'd6_prediction', lambda *args, **kw: pytest.fail('D6 before admission'))
+    monkeypatch.setattr(pipeline, 'modify_body', lambda *args, **kw: pytest.fail('D4 before admission'))
+    root = tmp_path / 'run'
+    with pytest.raises(ValueError, match='rejected_raw_safety|unqualified'):
+        pipeline.generate(tmp_path/'song.wav', root, baseline_config=config_path, d4max=True, d6=True)
+    receipt = json.loads((root/'GENERATION.json').read_text())
+    if fault == 'explosive':
+        assert receipt['status'] == 'rejected_raw_safety'
+        assert receipt['raw_safety']['world']['ratios']['jerk'] > 2
+        assert receipt['raw_safety']['reference']['role'] == 'selected_native_c'
+    elif fault == 'teleport':
+        safety = receipt['raw_safety']
+        assert receipt['status'] == 'rejected_raw_safety'
+        assert safety['world']['status'] == 'pass'
+        assert safety['peak_kinematics']['ratios']['world']['speed'] > 1.5
+    elif fault == 'wrong_draw':
+        assert receipt['status'] == 'unqualified'
+    else:
+        assert receipt['status'] == 'rejected_raw_safety'
+        assert np.isnan(np.load(receipt['source_body'])['world'][1, 1, 0])
+    assert Path(receipt['source_body']).is_file()
+    assert not (root/'body.npz').exists()
+    assert not (root/'plan.npz').exists()

@@ -251,6 +251,20 @@ belong in the repository or the experiment root.
 
 ## Artifact discipline
 
+- **Current CLI default — 2026-11-27.** The user selected V13 motion and the
+  sealed SSL light readout for ordinary `render`. Use `configs/dance/fixed_c.json`.
+  The older C in `configs/dance/fixed_c_pre_v13_20261127.json` remains the
+  same-song raw safety comparator. V13 remains diagnostic for musical
+  generalization. See `docs/research/2026-11-27-cross-song-motion/BASELINE.md`.
+
+- For a cross-song native comparison, verify the shared draw on the overlapping
+  clock and compare temporally centered, pelvis-relative joint velocities.
+  The same noise slice can synchronize gestures on different music. To
+  attribute that effect, cross both songs with the same two offsets of one
+  authenticated draw. Count only motorized fixtures for angular agreement.
+  The body-light SSL adapter consumes a saved body and cannot change its dance.
+  Evidence: `docs/research/2026-11-27-cross-song-motion/RESULTS.md`.
+
 - Do not generate large numbers of redundant JSON audits or reports. Write one
   canonical receipt per stage and update the relevant manifest or delivery
   index with its hash. Create an additional report only when it represents a

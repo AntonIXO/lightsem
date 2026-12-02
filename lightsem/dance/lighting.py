@@ -396,7 +396,10 @@ def map_lights(body, audio, root, config, *, counts=None, color_path=None,
         device = torch.device('cuda' if requested_device == 'cuda' or (requested_device == 'auto' and torch.cuda.is_available()) else 'cpu')
         from lightsem.experiments.stage11.stage11_common import gpu_lock
         with gpu_lock() if device.type == 'cuda' else nullcontext():
-            adapter = SSLAdapter.load(checkpoint, device, tuple(ssl_light.get('train_ids', ())))
+            readout = ssl_light.get('readout')
+            readout_path = checked_asset(readout) if readout else None
+            adapter = SSLAdapter.load(checkpoint, device, tuple(ssl_light.get('train_ids', ())),
+                                      readout_path=readout_path)
             universes, ssl_report = adapter.apply(
                 body_world=world, music=music,
                 base92_path=Path(body.metadata['audio']['base92']),

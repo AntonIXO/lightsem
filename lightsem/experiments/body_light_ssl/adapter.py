@@ -134,7 +134,7 @@ class SSLAdapter:
     train_ids: tuple[str, ...]
 
     @classmethod
-    def load(cls, checkpoint: Path, device, train_ids: tuple[str, ...] = ()) -> "SSLAdapter":
+    def load(cls, checkpoint: Path, device, train_ids: tuple[str, ...] = (), *, readout_path=None) -> "SSLAdapter":
         import torch
 
         checkpoint = Path(checkpoint).expanduser().resolve()
@@ -153,7 +153,15 @@ class SSLAdapter:
         if set(stats) != required or any(not np.isfinite(value).all() for value in stats.values()):
             raise ValueError("SSL checkpoint has incomplete or nonfinite normalization stats")
         train_ids = tuple(train_ids) if train_ids else tuple(saved.get("train_ids", ()))
-        decoder, target_mean, target_std = cls._fit_decoder(model, stats, device, train_ids)
+        if readout_path is None:
+            decoder, target_mean, target_std = cls._fit_decoder(model, stats, device, train_ids)
+        else:
+            with np.load(readout_path, allow_pickle=False) as readout:
+                decoder, target_mean, target_std = (readout[k] for k in ('decoder', 'target_mean', 'target_std'))
+            if (decoder.shape != (config.embedding_dim + 1, 72) or target_mean.shape != (72,)
+                    or target_std.shape != (72,) or np.any(target_std <= 0)
+                    or not all(np.isfinite(x).all() for x in (decoder, target_mean, target_std))):
+                raise ValueError('Invalid frozen SSL light readout')
         return cls(model, stats, decoder, target_mean, target_std, checkpoint, _sha(checkpoint), train_ids)
 
     @staticmethod
@@ -225,17 +233,39 @@ class SSLAdapter:
         return predicted * self.target_std.reshape(1, 8, 9) + self.target_mean.reshape(1, 8, 9)
 
     @staticmethod
-    def _bounded_residual(desired: np.ndarray, max_speed: float, max_accel: float) -> np.ndarray:
-        dt = 1.0 / FRAME_RATE
-        state = np.zeros(desired.shape[1:], dtype=np.float64)
-        velocity = np.zeros_like(state)
-        output = np.zeros_like(desired, dtype=np.float64)
-        for index, target in enumerate(desired):
-            acceleration = np.clip((target - state - dt * velocity) / (dt * dt), -max_accel, max_accel)
-            velocity = np.clip(velocity + dt * acceleration, -max_speed, max_speed)
-            state = state + dt * velocity
-            output[index] = state
-        return output.astype(np.float32)
+    def _bounded_residual(desired: np.ndarray, max_speed: float, max_accel: float,
+                          max_residual_deg: float = 1.0, degrees_per_tick=None) -> np.ndarray:
+        """Follow a bounded angular target, reserving enough travel to stop."""
+        limits = np.asarray([max_residual_deg, max_speed, max_accel])
+        if not np.isfinite(limits).all() or np.any(limits < 0) or not np.isfinite(desired).all():
+            raise ValueError("SSL residual requires finite targets and nonnegative finite limits")
+        quantum = 1.0 if degrees_per_tick is None else np.asarray(degrees_per_tick, dtype=np.float64)
+        if not np.isfinite(quantum).all() or np.any(quantum <= 0):
+            raise ValueError("SSL fixture angular resolution must be finite and positive")
+        travel = max_residual_deg / quantum
+        speed = max_speed / (FRAME_RATE * quantum)
+        acceleration = max_accel / (FRAME_RATE ** 2 * quantum)
+        targets = np.asarray(desired, dtype=np.float64) / quantum
+        if degrees_per_tick is not None:
+            travel, speed, acceleration = np.floor(travel), np.floor(speed), np.floor(acceleration)
+            targets = np.rint(targets)
+        position = np.zeros(targets.shape[1:], dtype=np.float64)
+        step = np.zeros_like(position)
+        output = np.empty_like(targets)
+        for index, target in enumerate(np.clip(targets, -travel, travel)):
+            distance = target - position
+            # Over n ticks, a step v followed by maximal braking covers
+            # n*v - acceleration*n*(n-1)/2. Invert that distance for v.
+            n = np.maximum(1, np.ceil((np.sqrt(1 + 8 * np.abs(distance) /
+                                              np.where(acceleration > 0, acceleration, 1)) - 1) / 2))
+            braking_speed = np.abs(distance) / n + acceleration * (n - 1) / 2
+            if degrees_per_tick is not None:
+                braking_speed = np.floor(braking_speed)
+            target_step = np.copysign(np.minimum(speed, braking_speed), distance)
+            step = np.clip(target_step, step - acceleration, step + acceleration)
+            position += step
+            output[index] = position * quantum
+        return output
 
     @staticmethod
     def _kinematic_report(decoded: dict, patch: list[dict]) -> dict[str, float]:
@@ -260,15 +290,19 @@ class SSLAdapter:
         t40 = np.asarray(time40, dtype=np.float64)
         pan10 = np.clip(predicted[:, :, 0] - fixture[:, :, 0], -.25, .25) * (max_residual_deg / .25)
         tilt10 = np.clip(predicted[:, :, 1] - fixture[:, :, 1], -.25, .25) * (max_residual_deg / .25)
-        pan = self._bounded_residual(np.stack([np.interp(t40, target_time, pan10[:, i]) for i in range(8)], -1), max_speed, max_accel)
-        tilt = self._bounded_residual(np.stack([np.interp(t40, target_time, tilt10[:, i]) for i in range(8)], -1), max_speed, max_accel)
         before = decode(universes, patch)
+        target40 = np.stack([np.stack([np.interp(t40, target_time, values[:, i])
+                                       for i in range(8)], axis=1)
+                             for values in (pan10, tilt10)], axis=-1)
+        ranges_deg = np.asarray([[patch[i]["pan_range_deg"], patch[i]["tilt_range_deg"]]
+                                 for i in selected])
+        residual = self._bounded_residual(target40, max_speed, max_accel, max_residual_deg,
+                                          degrees_per_tick=ranges_deg / 65535)
         candidate = np.asarray(universes, dtype=np.uint8).copy()
         for fixture_index, patch_index in enumerate(selected):
             item = patch[int(patch_index)]
             angle = np.asarray(before["angles_deg"][:, int(patch_index)], dtype=np.float64).copy()
-            angle[:, 0] += pan[:, fixture_index]
-            angle[:, 1] += tilt[:, fixture_index]
+            angle += residual[:, fixture_index]
             ranges = np.asarray([item["pan_range_deg"], item["tilt_range_deg"]], dtype=np.float64)
             angle = np.clip(angle, -ranges / 2, ranges / 2)
             ticks = np.rint((angle / ranges + .5) * 65535).clip(0, 65535).astype(np.uint16)
@@ -279,6 +313,17 @@ class SSLAdapter:
             candidate[:, universe, address + 2] = (ticks[:, 1] >> 8).astype(np.uint8)
             candidate[:, universe, address + 3] = (ticks[:, 1] & 255).astype(np.uint8)
         after = decode(candidate, patch)
+        emitted = after["angles_deg"][:, selected] - before["angles_deg"][:, selected]
+        # Include start from rest. Check the serialized residual independently:
+        # clamping absolute pan/tilt to fixture travel can alter a valid request.
+        from_rest = np.concatenate((np.zeros_like(emitted[:2]), emitted))
+        peak = float(np.max(np.abs(emitted)))
+        peak_speed = float(np.max(np.abs(np.diff(from_rest, axis=0))) * FRAME_RATE)
+        peak_accel = float(np.max(np.abs(np.diff(from_rest, n=2, axis=0))) * FRAME_RATE ** 2)
+        if (peak > max_residual_deg + 1e-8 or peak_speed > max_speed + 1e-8
+                or peak_accel > max_accel + 1e-8):
+            raise ValueError(f"SSL emitted residual exceeds angle/speed/acceleration limits: "
+                             f"{peak}, {peak_speed}, {peak_accel}")
         before_motion = self._kinematic_report(before, patch)
         after_motion = self._kinematic_report(after, patch)
         ratios = {key: after_motion[key] / max(before_motion[key], 1e-6) for key in before_motion}
@@ -303,8 +348,10 @@ class SSLAdapter:
             "train_ids": list(self.train_ids), "body_generation_changed": False,
             "fixed_controls": {"rgb": True, "dimmer": True},
             "selected_fixture_indices": selected.tolist(),
-            "residual_rms_deg": float(np.sqrt(np.mean(np.concatenate((pan, tilt), axis=1) ** 2))),
-            "residual_max_abs_deg": float(np.max(np.abs(np.concatenate((pan, tilt), axis=1)))),
+            "residual_rms_deg": float(np.sqrt(np.mean(residual ** 2))),
+            "residual_max_abs_deg": float(np.max(np.abs(residual))),
+            "emitted_residual_max_abs_deg": peak, "emitted_residual_peak_speed_deg_s": peak_speed,
+            "emitted_residual_peak_accel_deg_s2": peak_accel,
             "body_intervention_delta_semantic": intervention,
             "baseline_motion": before_motion, "candidate_motion": after_motion,
             "candidate_baseline_ratios": ratios,

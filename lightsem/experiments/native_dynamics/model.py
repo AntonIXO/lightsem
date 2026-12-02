@@ -49,10 +49,20 @@ class Config:
     temporal_adapter:bool=False
     temporal_adapter_scale:float=.1
     temporal_adapter_hidden:int=64
+    articulation_field:bool=False
+    angular_field:bool=False
+    repertoire_field:bool=False
     temporal_energy_gate:bool=False
     temporal_energy_threshold:float=0.0
     temporal_energy_temperature:float=.5
     noise_energy_gate:bool=False
+    conditional_articulation_prior:bool=False
+    conserve_prior_moments:bool=False
+    slow_prior_sigma:int=0
+    slow_prior_pooling:float=1.0
+    upper_band_prior:str=""
+    support_conditional_prior:bool=False
+    section_effort_prior:bool=False
     noise_energy_threshold:float=0.0
     noise_energy_temperature:float=.5
     noise_energy_max_reduction:float=.5
@@ -113,6 +123,21 @@ class Flow(DynamicFlow):
         super().__init__(base_config,normalizers,DynamicFlowConfig(config.extra_dim,arm='D7'))
         self.native_config=config
         self.native_projection=nn.Linear(CONDITION_DIM,32)
+        self.articulation_field=None
+        self.repertoire_field=None
+        if config.repertoire_field:
+            if config.angular_field or config.articulation_field or config.arm != 'joint':
+                raise ValueError('A repertoire field requires the joint flow without other velocity extensions')
+            from .repertoire_field import RepertoireField
+            self.repertoire_field=RepertoireField(self.audio_projection.out_features,32)
+        if config.angular_field and config.articulation_field:
+            raise ValueError('Choose one native velocity-field extension')
+        if config.angular_field:
+            from .angular_field import AngularField
+            self.articulation_field=AngularField(self.audio_projection.out_features,32)
+        elif config.articulation_field:
+            from .articulation_field import ArticulationField
+            self.articulation_field=ArticulationField(self.audio_projection.out_features,32)
         self.native_adapters=nn.ModuleList(nn.Linear(32,base_config.width) for _ in self.blocks)
         for layer in self.native_adapters:nn.init.zeros_(layer.weight);nn.init.zeros_(layer.bias)
         self.stereo_projection=None
@@ -235,10 +260,11 @@ class Flow(DynamicFlow):
     def halo(self):
         # The 9-tap depthwise kernel adds four frames on each side of the incumbent
         # receptive field. Chunked inference must include the same neighbors.
-        return super().halo + (4 if self.native_config.temporal_adapter else 0)
+        backbone=super().halo + (4 if self.native_config.temporal_adapter else 0)
+        return max(backbone,self.repertoire_field.halo) if self.repertoire_field is not None else backbone
     @property
     def conditioning_dim(self):return 92+self.dynamic.extra_dim+CONDITION_DIM+self.native_config.stereo_dim
-    def prepare_conditioning(self,audio):
+    def prepare_conditioning(self,audio,*,repertoire_control=None):
         if audio.ndim!=3 or audio.shape[-1]!=self.conditioning_dim:raise ValueError('Wrong native conditioning width')
         extra=audio[...,92:92+self.dynamic.extra_dim]
         conditioning=F.silu(self.audio_projection(extra))
@@ -264,13 +290,24 @@ class Flow(DynamicFlow):
                     quiet_hidden=quiet_hidden*quiet_gate
                 bias=bias+self.native_config.quiet_adapter_scale*torch.tanh(self.quiet_adapters[index](quiet_hidden))
             biases.append(bias.transpose(1,2))
-        return audio[...,:92],torch.stack(biases,1)
+        base=audio[...,:92]
+        if self.articulation_field is not None:
+            if native is None:
+                raise ValueError('Articulation field requires the fitted joint planner')
+            control=self.articulation_field.prepare(base,conditioning,native)
+            base=torch.cat((base,control),-1)
+        elif self.repertoire_field is not None:
+            control=self.repertoire_field.prepare(base,conditioning,native,style=repertoire_control)
+            base=torch.cat((base,control),-1)
+        elif repertoire_control is not None:
+            raise ValueError('Repertoire control on a flow without a repertoire field')
+        return base,torch.stack(biases,1)
     def prepare_audio_context(self,audio,valid=None,*,energy_reference=None):
         if self.local_audio is None:return None
         return self.local_audio.prepare(audio[...,92:92+self.dynamic.extra_dim],valid,energy_reference=energy_reference)
     def prepared_vector_field(self,base,biases,state,t,audio_context=None,temporal_energy=None):
         phase=t[:,None]*self.frequencies[None];time=self.time(torch.cat((phase.sin(),phase.cos()),-1))
-        x=self.input(torch.cat((base,state),-1).transpose(1,2))
+        x=self.input(torch.cat((base[...,:92],state),-1).transpose(1,2))
         for i,block in enumerate(self.blocks):x=block(x+biases[:,i],time)
         if self.temporal_adapter is not None:
             temporal_residual=torch.tanh(self.temporal_adapter(x))
@@ -283,9 +320,16 @@ class Flow(DynamicFlow):
         if self.local_audio is not None:
             if audio_context is None:raise ValueError('Local audio context required; silent bypass forbidden')
             x=x+self.native_config.audio_cross_scale*self.local_audio(x.transpose(1,2),audio_context).transpose(1,2)
-        return self.output(F.silu(x)).transpose(1,2).float()
-    def vector_field(self,audio,state,t):
-        return self.prepared_vector_field(*self.prepare_conditioning(audio),state,t,self.prepare_audio_context(audio))
+        velocity=self.output(F.silu(x)).transpose(1,2).float()
+        if self.native_config.angular_field:
+            velocity=velocity+self.articulation_field(base[...,92:],t,state,self.mean,self.std)
+        elif self.articulation_field is not None:
+            velocity=velocity+self.articulation_field(base[...,92:],t)
+        elif self.repertoire_field is not None:
+            velocity=velocity+self.repertoire_field(base[...,92:],t,state,self.mean,self.std)
+        return velocity
+    def vector_field(self,audio,state,t,*,repertoire_control=None):
+        return self.prepared_vector_field(*self.prepare_conditioning(audio,repertoire_control=repertoire_control),state,t,self.prepare_audio_context(audio))
 
     def config_dict(self):
         return {**super().config_dict(),'native_control_channels':80,'legacy34_plan_projection_unused':True,'conditioning':'Base92+1061frozenaudio+48learneddynamics+32continuousmotif+optionalStereoV1+optionalQuietAdapter+optionalLocalAudioFusion+optionalTemporalAdapter; onlyjointconsumescontrol','stereo_dim':self.native_config.stereo_dim,'stereo_fusion':self.native_config.stereo_fusion,'stereo_attention_window_frames':self.native_config.frames if self.native_config.stereo_fusion in ('dual_cross_attention','best_of_five') else None,'quiet_adapter':self.native_config.quiet_adapter,'audio_fusion':self.native_config.audio_fusion,'audio_causal':self.native_config.audio_causal,'audio_decomposed':self.native_config.audio_decomposed,'temporal_adapter':self.native_config.temporal_adapter,'audio_context':'causal offsets -60,-30,-15,-5,0' if self.native_config.audio_causal else 'fine native audio with +/-60,+/-30,+/-5,0 frame offsets; no playback clock','retiming':False}
@@ -295,6 +339,26 @@ class Flow(DynamicFlow):
 class NativeDynamicsModel(nn.Module):
     def __init__(self,base_config,normalizers,config=Config()):
         super().__init__();self.config=config;self.flow=Flow(base_config,normalizers,config);self.planner=Planner(config.extra_dim,config.planner_width,config.planner_heads)
+        if config.support_conditional_prior:
+            from .support_prior import SupportConditionalPrior
+            self.articulation_prior = SupportConditionalPrior(config.slow_prior_sigma, config.slow_prior_pooling)
+        elif config.upper_band_prior:
+            from .upper_band_prior import UpperBandPrior
+            self.articulation_prior = UpperBandPrior(config.slow_prior_sigma, config.slow_prior_pooling, config.upper_band_prior)
+        elif config.slow_prior_sigma:
+            from .slow_covariance import SlowCovariancePrior
+            self.articulation_prior = SlowCovariancePrior(config.slow_prior_sigma, config.slow_prior_pooling)
+        elif config.conditional_articulation_prior:
+            from .conditional_prior import ConditionalArticulationPrior
+            self.articulation_prior = ConditionalArticulationPrior(config.conserve_prior_moments)
+        else:
+            self.articulation_prior = None
+        self.section_effort_prior = None
+        if config.section_effort_prior:
+            if self.articulation_prior is not None or config.noise_energy_gate:
+                raise ValueError("The section-effort experiment requires the stationary native parent")
+            from .effort_prior import SectionEffortPrior
+            self.section_effort_prior = SectionEffortPrior()
         self.noise_energy_scale=nn.Parameter(torch.zeros(())) if config.noise_energy_gate else None
         self.stereo_plan=None
         if config.stereo_dim:
@@ -336,7 +400,7 @@ class NativeDynamicsModel(nn.Module):
         result=torch.cat((fine_audio,values),-1)
         if stereo_context is not None:result=torch.cat((result,stereo_context),-1)
         return result,plan
-    def rollout(self,conditioning,noise,*,gradient_steps=None,field=None,teacher=None,audio_valid=None,energy_reference=None):
+    def rollout(self,conditioning,noise,*,gradient_steps=None,field=None,teacher=None,audio_valid=None,energy_reference=None,effort_control=None,repertoire_control=None):
         """Exact32forwardsteps; gradients only through finaldeclaredsteps.
 
         The detached prefix uses the CURRENT model, not fabricated3Dtargets.
@@ -344,7 +408,7 @@ class NativeDynamicsModel(nn.Module):
         derivative estimation. A frozen D7 field is an explicit soft prior.
         """
         steps=self.config.steps;grad_steps=self.config.gradient_steps if gradient_steps is None else gradient_steps
-        fn=self.flow.prepared_vector_field if field is None else field;base_audio,biases=self.flow.prepare_conditioning(conditioning);state=self._gate_noise(conditioning,noise);prior=state.sum()*0
+        fn=self.flow.prepared_vector_field if field is None else field;base_audio,biases=self.flow.prepare_conditioning(conditioning,repertoire_control=repertoire_control);state=self._gate_noise(conditioning,noise,effort_control);prior=state.sum()*0
         audio_context=self.flow.prepare_audio_context(conditioning,audio_valid,energy_reference=energy_reference)
         temporal_energy=conditioning[...,92+1040] if self.config.temporal_energy_gate else None
         context_kwargs={} if audio_context is None else {'audio_context':audio_context}
@@ -366,7 +430,13 @@ class NativeDynamicsModel(nn.Module):
                 state=state+velocity/steps
         native=self.flow.codec.decode(state.float()*self.flow.std+self.flow.mean)
         return native,prior
-    def _gate_noise(self,conditioning,noise):
+    def _gate_noise(self,conditioning,noise,effort_control=None):
+        if self.section_effort_prior is not None:
+            return self.section_effort_prior(noise,effort_control)
+        if effort_control is not None:
+            raise ValueError("Section effort provided to a model without the trained effort prior")
+        if self.articulation_prior is not None:
+            noise = self.articulation_prior(conditioning, noise)
         if not self.config.noise_energy_gate:
             return noise.clone()
         energy=conditioning[...,92+1040]
@@ -377,14 +447,14 @@ class NativeDynamicsModel(nn.Module):
         reduction=self.config.noise_energy_max_reduction*(torch.sigmoid(self.noise_energy_scale)-.5)
         return noise*(1.-reduction*gate[...,None])
     @torch.inference_mode()
-    def generate(self,fine_audio,coarse_audio,coarse_valid,frame_indices,noise,*,plan_override=None,core_frames=960,stereo_context=None,coarse_stereo=None,local_context_override=None,energy_reference=None):
+    def generate(self,fine_audio,coarse_audio,coarse_valid,frame_indices,noise,*,plan_override=None,core_frames=960,stereo_context=None,coarse_stereo=None,local_context_override=None,energy_reference=None,effort_control=None,repertoire_control=None):
         conditioning,plan=self.condition(fine_audio,coarse_audio,coarse_valid,frame_indices,stereo_context=stereo_context,coarse_stereo=coarse_stereo)
         if plan_override is not None:
             if self.config.arm!='joint':raise ValueError('Plan intervention requires active joint architecture')
             values=plan_at_frames(plan_override,coarse_valid,frame_indices)
             conditioning=torch.cat((fine_audio,values),-1)
             if stereo_context is not None:conditioning=torch.cat((conditioning,stereo_context),-1)
-        base,biases=self.flow.prepare_conditioning(conditioning);state=self._gate_noise(conditioning,noise);halo=self.flow.halo
+        base,biases=self.flow.prepare_conditioning(conditioning,repertoire_control=repertoire_control);state=self._gate_noise(conditioning,noise,effort_control);halo=self.flow.halo
         if self.config.audio_energy_relative and energy_reference is None:
             energy_reference=masked_energy_quantile(fine_audio[...,92+1040],torch.ones_like(frame_indices,dtype=torch.bool),self.config.audio_energy_quantile)
         audio_context=self.flow.prepare_audio_context(conditioning,energy_reference=energy_reference)

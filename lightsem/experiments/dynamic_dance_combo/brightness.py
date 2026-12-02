@@ -43,11 +43,14 @@ def load_verified_loudness(receipt_path, audio_path):
         seal = json.loads(Path(str(path)+".sha256.json").read_text())
         if _sha(path) != seal["sha256"]:
             raise ValueError("Loudness receipt authentication failed")
-    if _sha(audio_path) != report["audio_sha256"] or _sha(report["path"]) != report["sha256"]:
+    arrays = Path(report["path"])
+    if not arrays.is_file():
+        arrays = path.with_name(arrays.name)
+    if _sha(audio_path) != report["audio_sha256"] or _sha(arrays) != report["sha256"]:
         raise ValueError("Loudness audio or arrays changed")
-    with np.load(report["path"], allow_pickle=False) as data:
+    with np.load(arrays, allow_pickle=False) as data:
         result = {key: data[key].copy() for key in ("time", "momentary", "short_term")}
-    return result, {"receipt": str(path), "receipt_sha256": _sha(path), **report}
+    return result, {"receipt": str(path), "receipt_sha256": _sha(path), **report, "path": str(arrays)}
 
 
 def _clock(times):

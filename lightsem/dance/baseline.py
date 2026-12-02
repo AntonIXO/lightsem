@@ -28,8 +28,19 @@ def checked_asset(item, override=None):
 def load_config(path=DEFAULT_CONFIG):
     path = Path(path).expanduser().resolve()
     config = json.loads(path.read_text())
-    if config.get('schema_version') != 1 or config.get('status') != 'user_selected_motion_baseline':
-        raise ValueError('Expected a selected fixed-C baseline configuration')
+    status = config.get('status')
+    if config.get('schema_version') != 1 or status not in ('user_selected_motion_baseline', 'research_candidate'):
+        raise ValueError('Expected a selected fixed-C baseline or an explicit native research candidate')
+    if status == 'research_candidate':
+        if path == DEFAULT_CONFIG.resolve():
+            raise ValueError('Select a research candidate explicitly with --baseline')
+        pins = [config.get('checkpoint')]
+        if config.get('effort_change_checkpoint') is not None:
+            pins.append(config['effort_change_checkpoint'])
+        for pin in pins:
+            if not isinstance(pin, dict) or not all(isinstance(pin.get(key), str) and pin[key]
+                                                    for key in ('path', 'sha256')):
+                raise ValueError('A native research candidate requires a pinned checkpoint path and SHA-256')
     if config.get('muq', {}).get('required') is not True or config['muq'].get('frozen') is not True:
         raise ValueError('Frozen MuQ is mandatory in the baseline and every option combination')
     if config['solver_steps'] != 32 or config['body_fps'] != 30 or config['lighting_fps'] != 40:
@@ -150,8 +161,15 @@ def load_model(config, device='cpu', checkpoint=None):
     model_config = Config(**state['config'])
     if model_config.arm != 'joint' or model_config.extra_dim != 1061:
         raise ValueError('Checkpoint is not the MuQ-conditioned joint native C architecture')
-    model = NativeDynamicsModel(MusicConfig(**state['base_config']), state['normalizers'], model_config)
+    model_class = NativeDynamicsModel
+    if config.get('effort_change_checkpoint') is not None:
+        from lightsem.experiments.native_dynamics.effort_change import EffortChangeModel, attach_effort_head
+        model_class = EffortChangeModel
+    model = model_class(MusicConfig(**state['base_config']), state['normalizers'], model_config)
     model.load_state_dict(state['model'], strict=True)
+    extension = {}
+    if model_class is not NativeDynamicsModel:
+        extension['effort_change_checkpoint'] = attach_effort_head(model, config, config['checkpoint']['sha256'], device)
     model = model.to(device).eval().requires_grad_(False)
     norms = [tuple(torch.tensor(state[name][key], device=device, dtype=torch.float32)
                    for key in ('mean', 'std')) for name in ('audio_normalizers', 'extra_normalizers')]
@@ -162,7 +180,7 @@ def load_model(config, device='cpu', checkpoint=None):
         norms.append((torch.tensor(state['stereo_mean'], device=device, dtype=torch.float32),
                       torch.tensor(state['stereo_std'], device=device, dtype=torch.float32)))
     identity = state['identity']
-    return model, norms, {'path': str(path), 'sha256': sha(path),
+    return model, norms, {**extension, 'path': str(path), 'sha256': sha(path),
                           'training_seed': identity['seed'],
                           'arm': identity.get('arm'),
                           'stereo_fusion': model_config.stereo_fusion,
