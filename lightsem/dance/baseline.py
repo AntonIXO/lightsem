@@ -43,8 +43,9 @@ def load_config(path=DEFAULT_CONFIG):
                 raise ValueError('A native research candidate requires a pinned checkpoint path and SHA-256')
     if config.get('muq', {}).get('required') is not True or config['muq'].get('frozen') is not True:
         raise ValueError('Frozen MuQ is mandatory in the baseline and every option combination')
-    if config['solver_steps'] != 32 or config['body_fps'] != 30 or config['lighting_fps'] != 40:
-        raise ValueError('Fixed C requires its native32-step/30Hz and lighting40Hz contracts')
+    expected_steps = 1 if config.get('motion_generator') == 'song_only' else 32
+    if config['solver_steps'] != expected_steps or config['body_fps'] != 30 or config['lighting_fps'] != 40:
+        raise ValueError('Invalid native generator or 30 Hz body / 40 Hz lighting clock')
     if config['lighting']['transfer']['apply_motion_limits'] is not False:
         raise ValueError('The selected simulation baseline has fixture motion limits OFF')
     if config['lighting']['mapper'] != '01' or config['addons']['d6']['maximum_rate'] != 1.5:

@@ -207,7 +207,7 @@ def render_video(body, root, audio, output, lighting, *, start=0., duration=None
                         lighting_values = tuple(controls[key][tick] for key in ('directions', 'rgb', 'dimmer'))
                         canvas = Image.new('RGB', (1280, 1024), (7, 10, 16)); text = ImageDraw.Draw(canvas)
                         modifiers = (' + D4-max' if body.metadata['d4max_enabled'] else '') + (' + D6' if body.metadata['d6_enabled'] else '')
-                        display_title = str(body.metadata.get('display_title', 'Fixed C'))
+                        display_title = str(body.metadata.get('display_title', body.metadata.get('baseline_id', 'Fixed C')))
                         text.text((16, 8), display_title + modifiers, font=large, fill='white')
                         display_color = str(lighting_report.get('display_label', 'P2'))
                         text.text((16, 40), display_color + ' | historical brightness | actual emitted DMX | fixture motion limits OFF', font=font, fill='#c1d2e2')

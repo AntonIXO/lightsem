@@ -1,0 +1,142 @@
+{
+  "artifact_root": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1",
+  "campaign_id": "paper-method-suite-20261027-v1",
+  "checkpoint_promotion": "none",
+  "counts": {
+    "blocked_missing_contract": 1,
+    "deferred_not_applicable": 1,
+    "diagnostic_only": 5,
+    "raw_safe_diagnostic": 9
+  },
+  "demo_promotion": "none",
+  "execution_manifest_sha256": "0fdd2a2e2d87a88f4125391768f128979c5b7ee2736c7c7445c05b65ea2b7dbd",
+  "final_report": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/FINAL_METHOD_REPORT.json",
+  "gate_summary": {
+    "dmx_gate": "duplicate_rate_pass_all_mapped_methods",
+    "max_duplicate_fixture_rate": 0.0,
+    "own_song_phrase_positive_method_count": 8,
+    "own_song_phrase_recurrence_mean_across_methods": 0.010852017051758617,
+    "phrase_gate": "fail_or_unqualified_all_trainable_methods",
+    "raw_gate": "pass_all_trainable_methods",
+    "trainable_methods": 9
+  },
+  "methods": [
+    {
+      "class": "diagnostic_only",
+      "decision": "diagnostic_only_prior_forward_evidence",
+      "method": "FANS",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/fans/METHOD_RECEIPT.json",
+      "status": "diagnostic_only"
+    },
+    {
+      "class": "diagnostic_only",
+      "decision": "diagnostic_only_prior_forward_evidence",
+      "method": "RAVEL/MDAS",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/ravel_mdas/METHOD_RECEIPT.json",
+      "status": "diagnostic_only"
+    },
+    {
+      "class": "diagnostic_only",
+      "decision": "diagnostic_only_prior_forward_evidence",
+      "method": "activation_patching",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/activation_patching/METHOD_RECEIPT.json",
+      "status": "diagnostic_only"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "MOSPA",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/mospa/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "EDGE",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/edge/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "MoMu-Diffusion",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/momu_diffusion/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "Listen-Denoise-Action",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/listen_denoise_action/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "DanceMeld",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/dancemeld/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "Lodge",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/lodge/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "TempoMoE",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/tempomoe/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "MotionBeat",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/motionbeat/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "trainable_adaptation",
+      "decision": "raw_safe_but_phrase_unqualified",
+      "method": "DiscoForcing",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/discoforcing/METHOD_RECEIPT.json",
+      "status": "raw_safe_diagnostic"
+    },
+    {
+      "class": "blocked_missing_contract",
+      "decision": "blocked_missing_contract",
+      "method": "SeqLight",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/seqlight/METHOD_RECEIPT.json",
+      "status": "blocked_missing_contract"
+    },
+    {
+      "class": "diagnostic_only",
+      "decision": "diagnostic_only_prior_forward_evidence",
+      "method": "Glow with the Flow",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/glow_with_the_flow/METHOD_RECEIPT.json",
+      "status": "diagnostic_only"
+    },
+    {
+      "class": "deferred_not_applicable",
+      "decision": "deferred_not_applicable",
+      "method": "Motive",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/motive/METHOD_RECEIPT.json",
+      "status": "deferred_not_applicable"
+    },
+    {
+      "class": "diagnostic_only",
+      "decision": "diagnostic_only_prior_forward_evidence",
+      "method": "CausalMM/MCD/DIME/CMI/CKA/Jacobian",
+      "receipt": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/methods/causalmm_mcd_dime_cmi_cka_jacobian/METHOD_RECEIPT.json",
+      "status": "diagnostic_only"
+    }
+  ],
+  "notes": "Use FINAL_METHOD_REPORT.json and FINAL_METHOD_REPORT.md for observations/inferences/open decisions.",
+  "own_song_summary": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/OWN_SONG_SUMMARY.json",
+  "promotion": "forbidden",
+  "schema": "lightsem.paper_method_suite.status.v1",
+  "suite_summary": "/mnt/lightsem-data/experiments/lightsem/paper_method_suite_20261027_v1/SUITE_SUMMARY.json"
+}

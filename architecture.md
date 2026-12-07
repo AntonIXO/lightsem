@@ -1,327 +1,142 @@
-# LightSem foundational pipeline architecture
+# LightSem — от песни к танцу и свету
 
-Status: living architecture document, updated 2026-10-21.
+Актуальный код на 2 декабря 2026 года. Обычный `render` использует **V13**, если не указан `--baseline`. **RNG-free V3** — отдельный чекпойнт с усиленным обучением жестов. Он использовался в сравнении справа, V2 — слева. [Обычная конфигурация](configs/dance/fixed_c.json) · [Конфигурация RNG-free V3](runs/20261202_song_only_gestures/gestures/config.json) · [Сравнение V2 и V3](docs/research/2026-12-02-song-only/GESTURES.md)
 
-## 1. Mission and current claim boundary
+## С чего начать читать код
 
-LightSem maps music to stage-light outputs. The intended deliverable is an audio-conditioned light controller whose output remains visible in the native renderer, is physically safe, and changes with the correct song.
+| Что нужно найти | Файл и функция |
+| --- | --- |
+| Точка входа `render` | [`lightsem/cli.py`](lightsem/cli.py#L165) → [`do_render`](lightsem/dance/cli.py#L51) |
+| Проверка и подготовка признаков из WAV | [`music_input`](lightsem/dance/pipeline.py#L169) → [`AudioAnalyzer.extract`](lightsem/experiments/dynamic_dance/audio.py#L571) |
+| Где выбирается модель тела | [`native_body`](lightsem/dance/pipeline.py#L274) |
+| Прямой проход RNG-free | [`SongOnlyMotion.forward`](lightsem/dance/song_only.py#L63) |
+| **Функция потерь, которой переобучали V3** | [`kinetic_terms`](scripts/motion/train_song_only_gestures.py#L44), [сумма потерь в цикле обучения](scripts/motion/train_song_only_gestures.py#L146-L153) |
+| Старая функция потерь RNG-free и физический штраф | [`loss_terms`](scripts/motion/train_song_only.py#L110), [`physical_loss`](scripts/motion/refine_song_only.py#L22) |
+| Сохранение и допуск тела до маппера | [`generate`](lightsem/dance/pipeline.py#L484), [`raw_gate`](lightsem/dance/raw_safety.py#L15) |
+| Как суставы превращаются в команды свету | [`map_lights`](lightsem/dance/lighting.py#L318) → [`compile_world`](lightsem/experiments/dynamic_dance_combo/campaign.py#L139) |
+| Что отрисовывает видео | [`render_video`](lightsem/dance/render.py#L33) |
 
-The current data does **not** identify authored moving-head choreography. Most available corpora contain appearance-level lighting features, RGB/intensity/events, or derived group statistics. They do not contain fixture-resolved authored pan/tilt/DMX aligned to the music. Therefore the pipeline has two explicitly separate modes:
+## 1. Как из песни получаются признаки
 
-1. **Appearance foundation:** train or adapt audio-to-RGB/brightness/event representations using the canonical BeatSaver contract and open appearance datasets.
-2. **Diagnostic procedural motion:** optionally use a declared stage-space motion prior whose speed/turn/phase are audio-conditioned. This is not recovery of authored choreography and cannot be promoted as such without physical motion targets.
+Обучение и инференс используют один контракт признаков. В обучении готовые массивы привязаны к исходному WAV и записи танцора. При инференсе `music_input` находит проверенный кеш по SHA-256 исходного файла или получает признаки через отдельный процесс. Хеши, версия экстрактора, временная сетка и покрытие полной песни проверяются до передачи модели. [Загрузка и проверка входа](lightsem/dance/pipeline.py#L169) · [CLI экстрактора](lightsem/dance/extract.py#L8)
 
-Promotion is forbidden until raw safety, rendered motion retention, correct-song conditioning, decoded-DMX provenance and human review all pass.
+| Поток | Размер на кадр | Как получен |
+| --- | ---: | --- |
+| Base92 | 92 | 64 mel-канала и 28 скалярных аудиопризнаков. `extract_bus` выдаёт исходную сетку 40 Гц, кеш сохраняет также `x30` и `time30`. [Код](lightsem/experiments/dynamic_dance/audio.py#L487) |
+| MuQ | 1024 | Замороженный `OpenMuQ/MuQ-large-msd-iter`, слой 9, 25 Гц. Для покадрового входа интерполируется на 30 Гц. Для классификатора стиля V13 используется исходная сетка 25 Гц. [Извлечение](lightsem/experiments/dynamic_dance/audio.py#L620) · [Вход V13](lightsem/dance/pipeline.py#L243) |
+| Источники и микс | 20 | 16 измерений по четырём stem HTDemucs и 4 признака микса. [Код](lightsem/experiments/dynamic_dance/audio.py#L624) |
+| Ритм и структура | 17 | BeatThis даёт удары и начала тактов, All-In-One даёт секции. На кадр идут 6 расстояний до соседних событий и 11 индикаторов секций. [Сборка](lightsem/experiments/dynamic_dance/audio.py#L169) |
+| Стереоконтекст | 128 | Замороженные SpaIn и oBSRNN. Выход oBSRNN переведён с 40 на сетку SpaIn 30 Гц, затем потоки объединены. [Экстрактор](lightsem/dance/extract_stereo_context.py#L141) |
 
-## 2. System overview
+В коде `extra` — это 1061 канал (`1024 + 20 + 17`). Покадровый вход RNG-free — `92 + 1061 + 128 = 1281` канал на исходных 30 Гц. В V13 Base92, `extra` и стереоконтекст передаются раздельно, а часть признаков агрегируется для планировщика на 2 Гц. Нормировки входят в чекпойнт. [Схема признаков](lightsem/experiments/dynamic_dance/audio.py#L169) · [Сборка входа V13](lightsem/dance/pipeline.py#L287) · [Сборка входа RNG-free](lightsem/dance/song_only.py#L92)
+
+## 2. Как обучен генератор танца
+
+```mermaid
+flowchart LR
+    W["Исходная песня"] --> A["Проверенные аудиопризнаки, 30 Гц"]
+    D["Запись танцора FineDance"] --> M["Целевая траектория native139"]
+    A --> N["Генератор движения"]
+    N --> P["Предсказание native139"]
+    M --> L["Ошибка движения и жестов"]
+    P --> L
+    R["Контрольная траектория C на той же песне"] --> S["Физический штраф"]
+    P --> S
+    L --> B["Обновление весов"]
+    S --> B
+```
+
+Схема показывает обучение RNG-free. В V13 та же постановка с данными и контрольным телом дополнена flow matching и целью по стилю.
+
+### C и V13, основа текущего дефолта
+
+Семейство C наследует нативный генератор D7. Для FineDance используются настоящие парные 3D-траектории. Для Just Dance используются проекции 2D с масками наблюдения и отдельными физическими ограничениями. Flow matching учит предсказывать скорость перехода от случайного состояния `z` к нормированной целевой траектории `y`. На шаге обучения модели подают `(1−t)z + ty` и целевое приращение `y−z`. В нативном C есть собственные цели планировщика и физические потери. [Оригинальная архитектура C](docs/research/2026-10-05-native-dynamics/ARCHITECTURE.md) · [Flow matching](lightsem/experiments/dynamic_dance/learning.py#L245) · [Физические и 2D-потери](lightsem/experiments/native_repair/training.py#L17)
+
+V13 замораживает восстановленный C и обучает добавку к его векторному полю. Из MuQ по полной песне строятся веса четырёх стилей движения. На FineDance добавка учится по flow matching на вращениях, наблюдаемому движению танцора, статистике стиля и физическим проверкам полного прохода. При контроле подменяется стиль, а локальные аудиопризнаки и шум совпадают. [Потери V13](scripts/motion/train_native_repertoire.py#L142) · [Аудиоклассификатор и добавка к полю](lightsem/experiments/native_dynamics/repertoire_field.py#L10) · [Квитанция обучения](runs/20261127_repertoire_v13/fit_v2/FIT.json)
+
+Исторический скрипт обучения V13 вызывает `load_config()` для исходных весов. Его протокол закрепляет старый C, а текущий вызов без аргументов загружает V13. Для повторения исторического запуска нужен конфиг родителя из того протокола. [Проверка родителя в тренере](scripts/motion/train_native_repertoire.py#L323) · [Сохранённый конфиг C](configs/dance/fixed_c_pre_v13_20261127.json)
+
+### RNG-free, ветка «только песня»
+
+В источнике FineDance записи содержат параметры движения SMPL. `prepare_native` приводит их к 22 суставам канонического скелета и записывает параметры `native139` и 3D-координаты на 30 Гц. Кеш TRAIN соединяет движение и признаки на их общей исходной шкале. Тренер проверяет хеши записи, выровненных признаков и стереоконтекста, а затем читает `features` записи как целевой `native139`. [Подготовка пары](scripts/motion/prepare_finedance_full_fit_20261008.py#L16) · [Преобразование движения](lightsem/experiments/motion_study/geometry.py#L95) · [Загрузчик пары](scripts/motion/train_song_only.py#L49)
+
+Все четыре стадии использовали 109 исходных групп FineDance TRAIN и seed обучения 0. Нормировки первого обучения вычисляются только на TRAIN. Тренер берёт окна из записи и кеша признаков на одних и тех же кадрах, с контекстом полной песни. В продолжениях используются также полные записи. Сохранённое тело C служит физическим эталоном при обучении и проверке, а вход генератора состоит из признаков песни. 30 проверочных композиций выделены отдельно. [Сплит и кеши](scripts/motion/train_song_only.py#L37) · [Сборка батча V3](scripts/motion/train_song_only_gestures.py#L116) · [FIT первой модели](runs/20261202_song_only/fit/FIT.json)
+
+| Стадия | Шаги | Что оптимизируется |
+| --- | ---: | --- |
+| V1 | 1 800 | Нативные координаты, положение суставов, движения на нескольких временных лагах, профиль скорости, размах, контакт стоп и периодический физический штраф. [Функция потерь](scripts/motion/train_song_only.py#L110) · [Шаг оптимизации](scripts/motion/train_song_only.py#L185) |
+| V2 | +900 | Цели V1 плюс физический штраф за скольжение опорной стопы, быстрые колебания таза и суставов, потерю активности. [Физический штраф](scripts/motion/refine_song_only.py#L22) · [Сумма](scripts/motion/refine_song_only.py#L113) |
+| V3 / жесты | +1 080 | Цели V2 плюс поворот отдельных суставов, размах жестов в системе таза и продолжение направленного движения. Парный контроль идёт с тех же весов V2 по тому же расписанию, с прежней целью. [Новые слагаемые](scripts/motion/train_song_only_gestures.py#L44) · [Контроль и целевая версия](scripts/motion/train_song_only_gestures.py#L146-L153) |
+| V4 / пики | +600 | Продолжение V3 с дополнительным штрафом за одиночные пики скоростей, ускорений и рывков в исходных координатах. В проверке снова прошли 28 из 30 записей, появился новый резкий поворот плеча. В роликах показана V3. [Штраф за пики](scripts/motion/train_song_only_peaks.py#L23) · [Результат](runs/20261202_song_only_gestures_peaks/ARTICULATION.json) |
+
+**Искомый loss V3** в итоговой форме:
 
 ```text
-Audio file
-  │
-  ├── MuQ hidden representation (selected layer / learned adapter)
-  ├── Base92 MIR features
-  └── optional common MIR features for open-data transfer
-          │
-          ▼
-  Shared temporal audio/context encoder
-          │
-          ├── LightHead
-          │     ├── RGB / hue appearance
-          │     ├── brightness / dimmer
-          │     └── event / effect logits
-          │
-          ├── ConductorHead (optional, low-rate)
-          │     ├── section / phrase regime
-          │     ├── hold / move regime
-          │     └── group-level timing
-          │
-          └── StageMotionHead (only diagnostic until physical targets exist)
-                ├── speed / acceleration control
-                ├── signed steering / curvature / phase control
-                ├── amplitude / hold control
-                └── stage-space target or ray representation
-                          │
-                          ▼
-              Fixture patch + physical inverse mapping
-                          │
-                          ▼
-                    Native GPU renderer
-                          │
-                          ├── rendered beam-locus metrics
-                          ├── frame review
-                          └── decoded-DMX retention / provenance
+loss = supervised + 5*safety
+     + 1.6*angular + 1.4*pelvis_local_displacement + 0.65*continuity
 ```
 
-The critical distinction is between a **control tensor that changes** and a **beam that visibly travels**. Latent rank, RGB variance, native aim deltas and brightness changes do not certify spatial movement.
+`geometry` снимает перенос и поворот таза с положения конечностей. `kinetic_terms` сравнивает размах предсказанных и реальных жестов с лагом примерно 0,4–2 с. В loss измеряются среднее и верхний квантиль размаха отдельно по суставам, а `continuity` сравнивает продолжение жеста в одном направлении. Приращения считаются на локально усреднённых окнах **внутри loss**. Проверка и инференс используют сырое тело. [Перевод в систему таза](scripts/motion/train_song_only_gestures.py#L28) · [Три слагаемых](scripts/motion/train_song_only_gestures.py#L44) · [Строка, где они добавляются к loss](scripts/motion/train_song_only_gestures.py#L151)
 
-## 3. Dataset registry
+Измеренный эффект V3 — медианный локтевой поворот за секунду 41,8° против 17,3° у парного контроля. Физический допуск прошли 28/30 проверочных записей и обе полные демопесни. Преимущество по музыкальным фразам пока не подтверждено. [Таблица экспериментов и видео](docs/research/2026-12-02-song-only/GESTURES.md)
 
-### 3.1 Canonical BeatSaver / LightSem contract
+## 3. Инференс от WAV до тела
 
-**Role:** primary appearance training contract and canonical LightSem evaluation substrate.
-
-- Contract: `/mnt/lightsem-data/experiments/lightsem/audio_light_foundation_v2_contract_20261016_v1/CONTRACT.json`
-- Rows: `300`
-- Clock: `10 Hz`
-- Audio input: `1,116-D = MuQ selected embedding + Base92`
-- Split: by `wav_sha256`
-- Existing targets/cache fields include:
-  - `rgb`
-  - `inten`
-  - `on`
-  - `n_active`
-  - `events`
-  - effect metadata such as `fx_ring_spin`, `fx_ring_zoom`, `fx_laser_speed`, `fx_boost`
-- Missing from the public canonical target contract:
-  - authored pan
-  - authored tilt
-  - fixture-resolved DMX
-  - calibrated beam/ray targets
-
-**Use:** RGB/brightness/event/effect appearance learning. Do not manufacture pan/tilt from these fields.
-
-**Current limitation:** the contract is insufficient to supervise physical beam direction.
-
-### 3.2 RPMC-L2
-
-**Role:** open appearance-level music/light pretraining and temporal activity prior.
-
-- Local artifact: `/mnt/lightsem-data/rpmc_l2/RPMC_L2.h5`
-- Samples: `699`
-- Size: approximately `42.6 GB`
-- Released content includes synchronized music features and lighting threshold/HSV tensors.
-- Public lighting representation is appearance/threshold based, not fixture-level pan/tilt/DMX.
-- The dataset card/release reports an open research license; verify source terms before redistribution or commercial use.
-
-**What enters the new open-data prototype:**
-
-- a common 36-D MIR feature vector;
-- appearance-derived lighting activity target;
-- a signed group/appearance change target used as a steering/style proxy.
-
-**What it does not provide:** physical beam direction. It can train speed/style/temporal priors only.
-
-### 3.3 Roskilde Cross-Modal Metrics / `songs.pkl`
-
-**Role:** added open appearance/correspondence source and now included in the combined open-data training arm.
-
-- Repository: `https://github.com/MKKeys92/Cross-Modal-Metrics-for-Capturing-Correspondences-in-Stage-Performances`
-- Repository license: MIT for code.
-- Local dataset: `/mnt/lightsem-data/open_datasets/roskilde_2023/songs.pkl`
-- Local metadata: `/mnt/lightsem-data/open_datasets/roskilde_2023/data.csv`
-- `songs.pkl` entries: `224`
-- `data.csv`: `225` lines including header.
-- `songs.pkl` entry structure:
-  - `show`
-  - `date`
-  - `interpret`
-  - `song`
-  - `audio_features`
-  - `lighting_features`
-- Example released shapes:
-  - `audio_features['mfcc']`: `[T, 20]`
-  - `audio_features['chroma_stft']`: `[T, 12]`
-  - `audio_features['onset_env']`: `[T, 1]`
-  - `audio_features['rms']`: `[T, 1]`
-  - `lighting_features`: `[T, 60]`, representing 10 groups × 6 abstracted features.
-
-Direct repository inspection also found:
-
-```python
-PASv01.attribute_sizes == (10, 10, 10, 0, 0)
-PASv01.pan_idx == []
-PASv01.tilt_idx == []
+```mermaid
+flowchart LR
+    W["Полная песня WAV"] --> F["Base92, MuQ, HTDemucs, BeatThis, All-In-One, stereo"]
+    F --> V["V13: планировщик, стиль и 32 шага нативного flow"]
+    F --> S["RNG-free: temporal network и кубический декодер"]
+    N["V13 draw seed 7001"] --> V
+    V --> B["native139 и 22 сустава на 30 Гц"]
+    S --> B
+    B --> G["Сохранить source/body.npz и проверить сырой выход"]
+    G --> D["Траектория для маппера; D4/D6 при явном выборе"]
+    D --> I["Mapper 01 и DMX на 40 Гц"]
+    W --> C["P2 цвет и LUFS"]
+    C --> I
+    I --> J["Выданные universes и patch"]
+    J --> K["Декодировать фактическое состояние приборов"]
+    D --> L["3D-тело, свет, графики и исходная песня"]
+    K --> L
 ```
 
-The README describes transformations from raw control-like data, but the released `songs.pkl` is an abstracted feature contract. The public object is therefore not a pan/tilt/DMX training source.
+- **V13** считает план на 2 Гц и совмещает 48 динамических и 32 непрерывных признака движения с локальным аудио и стереоконтекстом. Отдельная добавка V13 получает веса стилей из MuQ. Тело получается за 32 шага интегрирования из шумового поля. Дефолтный `draw_seed` равен 7001, начальный шум может быть одинаковым на общем участке разных песен. [Планировщик](lightsem/experiments/native_dynamics/model.py#L92) · [Генерация с шумом](lightsem/dance/pipeline.py#L302) · [Интегратор](lightsem/experiments/native_dynamics/model.py#L450)
+- **RNG-free V1–V4** используют один класс `SongOnlyMotion`. Из каждой тройки кадров берётся локальный аудиовход, из полного трека — среднее и стандартное отклонение признаков. Девять временных блоков предсказывают точки кубического сплайна, который вычисляет нативные параметры на 30 Гц внутри модели. При инференсе нет случайного стартового состояния, `--seed` для этой ветки отклоняется. [Модель](lightsem/dance/song_only.py#L46) · [Выбор ветки](lightsem/dance/pipeline.py#L274)
+- **Общий формат тела** — горизонтальные скорости таза `vx,vz`, высота таза, `22 × 6` параметров вращений, четыре оценки контакта. Прямая кинематика даёт `world[T,22,3]` в метрах. Сырые `native[T,139]`, `world`, время и контакты записываются до маппера. Допуск проверяет конечность, активность, скорость, ускорение, рывок, пики, устойчивость опоры и скольжение. [Геометрия](lightsem/experiments/motion_study/geometry.py#L65) · [Запись и допуск](lightsem/dance/pipeline.py#L484) · [Пороговые проверки](lightsem/dance/raw_safety.py#L15)
+- **D4/D6** включаются отдельно. D4 перестраивает фрагменты собственной траектории, D6 меняет её временную шкалу от отдельного аудиопланировщика. В сравнениях RNG-free оба отключены. [Модификаторы](lightsem/dance/pipeline.py#L441)
 
-**Combined open-data arm:**
+## 4. От тела до света и видео
 
-```text
-RPMC-L2:                  699 samples
-Roskilde Cross-Modal:    224 samples
-Total:                   923 samples
-Seed:                      0
-Common MIR input:         36-D
+1. **Мэппинг движения.** После допуска тела геометрия пересэмплируется на 40 Гц. `mapper 01` переводит назначенные сегменты тела в координаты целей, `distributed_gain` — часть фиксированной геометрии рига. По умолчанию в риге 8 движущихся лучей, 5 имитируемых лазеров и 50 лампочек. [Точка входа](lightsem/dance/lighting.py#L318) · [Расчёт целей и упаковка](lightsem/experiments/dynamic_dance_combo/campaign.py#L139)
+2. **Цвет и яркость.** P2 — отдельный ранее обученный Rich96 для выбора палитры. Его вход связан с той же песней, палитра работает в двух пространственных группах. Активный конфиг использует эти цвета в поле OKLab. Диммер берёт полную кривую LUFS и поправку по движению тела. [Конфиг P2](configs/light_layers/baseline.json) · [Потери модели цвета](lightsem/model/light_layers/training.py#L800) · [Кеш P2](lightsem/dance/lighting.py#L291) · [Яркость](lightsem/experiments/dynamic_dance_combo/brightness.py#L157)
+3. **SSL.** Отдельная модель обучалась на подготовленных рядах аудио, тела и света с маскированием и прогнозом латентного состояния. При обычном рендере V13 замороженная модель и сохранённый ridge-readout вносят ограниченную поправку pan/tilt движущихся головок после маппера. Эта стадия получает готовое тело. Для RNG-free конфиг задаёт `ssl_light.enabled=false`. Для V13 её можно отключить `--no-ssl-light`. [Обучение SSL](scripts/experiments/train_body_light_ssl.py) · [Потери SSL](lightsem/experiments/body_light_ssl/losses.py#L41) · [Применение поправки](lightsem/experiments/body_light_ssl/adapter.py#L279)
+4. **Выдача и показ.** `compile_intent` кодирует DMX-байты по patch. Затем `decode` читает фактически записанные pan/tilt, RGB и dimmer. Перед видео проверяются неизменность углов при замороженном теле, отклик назначенной конечности и дубликаты потоков. Рендер показывает 3D-тело, фактическое состояние света и графики. `--start` и `--duration` обрезают просмотр после обработки полной песни. [DMX и обратное декодирование](lightsem/conductor/body_transfer.py#L173) · [Проверка источника движения](lightsem/dance/lighting.py#L155) · [Рендер](lightsem/dance/render.py#L33)
+
+## 5. Как запустить и где искать результат
+
+```bash
+# Текущий дефолт, V13 с SSL.
+bash run_torch.sh -m lightsem.cli render \
+  --wav ~/shpongle.wav --audio-device cpu --out ~/shpongle-v13.mp4
+
+# Отдельный RNG-free V3, SSL выключен.
+bash run_torch.sh -m lightsem.cli render \
+  --wav ~/shpongle.wav \
+  --baseline runs/20261202_song_only_gestures/gestures/config.json \
+  --audio-device cpu --no-ssl-light --out ~/shpongle-v3.mp4
 ```
 
-Receipt:
+В каталоге `<имя>_run/` рядом с MP4 находятся `source/body.npz` и `GENERATION.json` для сырого тела и происхождения входов, `body.npz` и `plan.npz` для тела и выбранной временной шкалы, `lights.npz`, `patch.json` и `LIGHTING.json` для фактического DMX, `RAW_TRACE.npz` и `RENDER.json` для графиков и проверки видео. Команда `dance` заканчивает работу до этапа света и видео. `--audio-device cpu` задаёт устройство расчёта аудиопризнаков и P2. [Аргументы CLI](lightsem/dance/cli.py#L8) · [Сохранение тела](lightsem/dance/pipeline.py#L484) · [Сохранение света](lightsem/dance/lighting.py#L423)
 
-`/mnt/lightsem-data/experiments/lightsem/foundation_cyclic_motion_prior_open_combo_20261021_v2/TRAINING.json`
+Тренеры RNG-free запускаются через `bash run_torch.sh`. У V1 входом служит `--lock`, у V2/V3/V4 — `--stage` с сохранённым `LOCK.json` и `PROTOCOL.json`. Для V3 варианты `--arm gestures` и `--arm control` меняют только добавку к функции потерь. Заготовленный кеш обучения находится в `/dev/shm`, а готовые веса, квитанции и видео лежат в `runs/`, который исключён из Git. [Флаги тренера V3](scripts/motion/train_song_only_gestures.py#L181) · [Протокол](runs/20261202_song_only_gestures/PROTOCOL.json)
 
-The combined arm currently fails raw jerk in the large stage-target parameterization and was not rendered or promoted.
-
-### 3.4 Independent own-song evaluation assets
-
-These are not training rows. They are locked independent evaluation inputs:
-
-- Shpongle audio: `/mnt/lightsem-data/experiments/lightsem/native_portfolio_20261012_v8/audio_reference/shpongle.m4a`
-- Cure For Me audio: `/mnt/lightsem-data/experiments/lightsem/native_portfolio_20261012_v8/audio_reference/cure_for_me.m4a`
-- MuQ feature files:
-  - `.../audio_pipeline_integration_20261005/features/muq/shpongle.npz`
-  - `.../audio_pipeline_integration_20261005/features/muq/cure_for_me.npz`
-  - each contains `embeddings [4500,1024]` plus timestamps
-- Base92 feature files:
-  - `.../native_bf16_v7b/demo_features/features/base92/shpongle.npz`
-  - `.../native_bf16_v7b/demo_features/features/base92/cure_for_me.npz`
-  - Shpongle `x30`: `[8320,92]`
-  - Cure For Me `x30`: `[6050,92]`
-
-Each song must retain independent audio features, prediction arrays, renderer output and provenance. Never reuse Shpongle motion/body/DMX for Cure For Me.
-
-### 3.5 Generated body-to-DMX diagnostic data
-
-- Root: `/mnt/lightsem-data/experiments/lightsem/body_to_dmx_foundation_20261013`
-- Contains generated diagnostic body-to-DMX artifacts, including `demo_3b4ab_v1/demo.npz`.
-- Used only for an explicitly named auxiliary diagnostic arm.
-- It is not authored lighting ground truth and cannot qualify the music-to-light foundation model.
-
-### 3.6 Datasets and leads not admitted to training
-
-- Musilux / AuraLuxMuse: paper-described professional pan/tilt/timecode cues, but public download and dataset license were not verified.
-- LightingGen: paper-described DMX corpus, but public download/license was not verified.
-- AIST / dancer pose corpora: useful for dance research, but Vibescience records ruled out dancer kinetic energy as dense authored beam supervision at the required resolution.
-- HarmonixSet / SALAMI / All-In-One: useful for musical structure or beat/section features, not lighting targets.
-- SoniDo / LLark / MERT: architecture and representation references, not LightSem motion labels.
-
-## 4. Feature and target contracts
-
-### 4.1 MuQ + Base92 canonical input
-
-```text
-MuQ selected embedding: 1024-D
-Base92:                   92-D
-Concatenated input:     1116-D
-Clock:                    10 Hz
+```bash
+# Повтор обучения V3 с тем же родителем и зафиксированными входами, в новый каталог.
+bash run_torch.sh scripts/motion/train_song_only_gestures.py \
+  --stage runs/20261202_song_only_gestures --arm gestures --out runs/v3-gesture-repeat
 ```
 
-The current canonical direct model consumes this stream through an audio/context encoder and fixture-query decoder.
+## История архитектуры
 
-### 4.2 Appearance target contract
-
-Existing direct training losses are implemented in:
-
-`/root/lightsem/scripts/experiments/run_foundation_v3_audio_only.py:loss_parts`
-
-They include RGB, brightness, events and fixture-spread/regularization terms. These targets can make a model colorful and nonconstant while its beam remains static.
-
-### 4.3 Open-data procedural-motion target contract
-
-The combined open-data prototype uses a common 36-D MIR representation:
-
-```text
-MFCC[13]
-chroma_stft[12]
-onset/activity[1]
-RMS[1]
-MFCC delta[9]
-----------------
-36 dimensions
-```
-
-Derived targets are:
-
-- speed/activity: temporal change in released lighting appearance;
-- signed steering proxy: temporal change in group-level intensity/hue appearance.
-
-These labels are explicitly **not** physical beam direction. They are used to test whether a learned speed/turn prior can affect a native renderer at all.
-
-## 5. Current model components
-
-### Existing direct model
-
-- `/root/lightsem/lightsem/experiments/audio_light_foundation/model.py`
-- `/root/lightsem/lightsem/experiments/foundation_audio_light/direct_model.py`
-- shared temporal audio/context computation;
-- fixture-query decoding;
-- aim, RGB, brightness and event heads;
-- smooth/raw dynamics projection variants;
-- `body_teacher` exists in the codebase but is not used as authored beam supervision by the direct loop.
-
-### Cyclic/procedural prototype
-
-- `/root/lightsem/scripts/experiments/run_cyclic_motion_prior.py`
-- `SpeedNet` outputs:
-  - speed control;
-  - signed turn/curvature control.
-- Native control law integrates phase and heading.
-- Stage-space variant computes a target point, then solves fixture-local pan/tilt residuals around the patch anchor.
-- Existing RGB/brightness/event predictions are kept separate from motion.
-- The prototype is diagnostic-only and must not be called recovered authored choreography.
-
-## 6. Renderer and evaluation seam
-
-Renderer calibration is frozen in:
-
-`/mnt/lightsem-data/experiments/lightsem/foundation_v3_motion_active_user_visual_audit_20261020_v1/RENDERED_MOTION_GATE.json`
-
-```text
-Static control:       0.351248 px centroid-step mean
-Known linear sweep:  54.790562 px centroid-step mean
-Candidate threshold: 27.570905 px on both songs
-```
-
-Raw angle limits:
-
-```text
-speed p99:        <= 0.18
-acceleration p99: <= 0.50
-jerk p99:         <= 1.50
-```
-
-A complete arm must run, in order:
-
-1. open-data/training provenance receipt;
-2. fresh unfiltered raw angle audit;
-3. converted unit-direction derivative audit;
-4. static/known-sweep seam controls;
-5. independent Shpongle and Cure For Me render;
-6. rendered centroid/MAE measurement;
-7. actual frame review with `vision_analyze`;
-8. correct-audio, shuffled-audio, circular-shift and same-BPM controls;
-9. decoded-DMX retention and provenance;
-10. human review.
-
-## 7. Known failure modes
-
-- Hard clipping creates jerk spikes.
-- Unbounded angle integration sends beams off-stage and produces black output.
-- A fixed orbit plus scalar speed modulation is visually almost constant and is not sufficient for the user's idea.
-- A signed steering head can change native heading while the renderer still collapses it into a stable fan.
-- Appearance-derived speed/steering targets improve above static but do not identify spatial beam semantics.
-- Stage-space paths that visibly span the rig can violate raw jerk limits.
-- A candidate can pass 2-D angle p99 while converted physical-ray derivatives remain above the same safety budget.
-- RGB/brightness changes are not beam travel.
-- Native DMX absence blocks promotion even when a video exists.
-
-## 8. Current status
-
-The latest combined open-data train is:
-
-`/mnt/lightsem-data/experiments/lightsem/foundation_cyclic_motion_prior_open_combo_20261021_v2/`
-
-It uses both open lighting datasets:
-
-```text
-RPMC-L2 + Roskilde Cross-Modal Metrics
-699 + 224 = 923 samples
-```
-
-It currently fails raw stage-space jerk before rendering. The earlier v5/v10/v14/v15 artifacts were inspected and remain diagnostic/unqualified; no working demo is claimed.
-
-The foundational architecture is therefore currently split into:
-
-```text
-appearance foundation: usable for RGB/brightness/events
-open-data motion prior: diagnostic only
-physical authored-motion foundation: not yet available
-```
-
-## 9. Next honest architectural options
-
-1. Acquire a licensed aligned pan/tilt/DMX subset and train `StageMotionHead` on physical rays.
-2. Keep RPMC-L2 + Roskilde for appearance/style pretraining, but add a separate calibrated renderer-aware target contract.
-3. Collect a small authored calibration set from a controlled rig with audio, patch, fixture geometry and DMX timecode.
-4. If no physical target becomes available, redefine the product explicitly as audio-conditioned procedural stage motion and use a lower claim scope; do not call it authored choreography.
-
-Do not solve the missing spatial target by adding an oscillator, fallback choreography, arbitrary gain, posthoc smoothing, reused body, fixture duplication or latent-rank promotion.
+[ARCHITECTURE.md](ARCHITECTURE.md) фиксирует октябрьский baseline и историю основных подсистем. [Прежняя версия architecture.md](https://github.com/AntonIXO/lightsem/blob/dee5d92fb62f790a2a6b8435d6dfda96bd5f33f5/architecture.md) описывает отдельные исследования прямых моделей audio-to-light и их реестры BeatSaver, RPMC-L2 и Roskilde. В показанном выше CLI движение приборов выведено из тела, а ветки прямого обучения света остаются отдельными экспериментами.

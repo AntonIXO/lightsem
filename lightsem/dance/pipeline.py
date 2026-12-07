@@ -273,6 +273,12 @@ def prepare_native_repertoire(model, music, *, base_waveform_sha256=None):
 
 def native_body(music, base, config, *, stereo=None, device='cpu', checkpoint=None, draw_seed=None,
                 base_waveform_sha256=None, quarantine_nonfinite=False):
+    if config.get('motion_generator') == 'song_only':
+        if draw_seed is not None:
+            raise ValueError('The song-only generator does not accept a draw seed')
+        from .song_only import song_only_body
+        return song_only_body(music, base, stereo, config, device, checkpoint,
+                              quarantine_nonfinite=quarantine_nonfinite)
     import torch
     from lightsem.experiments.dynamic_dance.audio import model_features
     from lightsem.experiments.native_dynamics.evaluation import cpu_noise
@@ -391,14 +397,18 @@ def _admit_native_source(source, music, base, stereo, audio_path, root, device, 
                                                  automatic_manifest=stereo_pin.get('manifest'))
         if (selected_stereo is None) != (stereo is None) or not np.array_equal(selected_stereo, stereo):
             return {'status': 'unqualified', 'reason': 'selected_and_candidate_teacher_inputs_differ'}
-        reference_config = {**selected, 'noise_reference_frames': meta['noise_reference_frames']}
+        deterministic = meta.get('deterministic_audio_only', False)
+        reference_config = (selected if deterministic
+                            else {**selected, 'noise_reference_frames': meta['noise_reference_frames']})
         reference, _, _, _ = native_body(music, base, reference_config, stereo=stereo, device=device,
-                                         draw_seed=meta['draw_seed'], base_waveform_sha256=binding['audio_sha256'])
+                                         draw_seed=None if deterministic else meta['draw_seed'],
+                                         base_waveform_sha256=binding['audio_sha256'])
         reference.metadata.update(audio=binding)
         ref_path = root / 'reference/body.npz'
         reference.save(ref_path)
         reference = DanceResult.load(ref_path)
-        if meta['noise_sha256'] != reference.metadata['noise_sha256'] or not np.array_equal(source.time, reference.time):
+        mismatched_draw = not deterministic and meta['noise_sha256'] != reference.metadata['noise_sha256']
+        if mismatched_draw or not np.array_equal(source.time, reference.time):
             return {'status': 'unqualified', 'reason': 'selected_and_candidate_noise_or_clock_differs'}
         world = reference.world
         provenance = {'role': 'selected_native_c', 'source': 'fresh_matched_forward',

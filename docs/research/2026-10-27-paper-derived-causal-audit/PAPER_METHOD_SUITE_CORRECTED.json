@@ -1,0 +1,249 @@
+{
+  "baseline": "/mnt/lightsem-data/experiments/lightsem/native_bf16_v7b/learning/runs/joint/seed_0/final.pt",
+  "campaign_id": "paper-method-suite-corrected-20261027-v1",
+  "context_manifest": "/mnt/lightsem-data/experiments/lightsem/native_stereo_e2e_hybrid_20261011_v2/contexts/CONTEXT_MANIFEST.json",
+  "corrected_global_train_args": [
+    "--quiet-weight",
+    "0.1",
+    "--quiet-active-weight",
+    "1.0"
+  ],
+  "correction": {
+    "active_speed_preservation": true,
+    "changed_from": "paper-method-suite-20261027-v1",
+    "no_other_recipe_change": true,
+    "purpose": "reduce quiet excess while preserving active incumbent speed/profile",
+    "quiet_active_weight": 1.0,
+    "quiet_weight": 0.1
+  },
+  "execution": "one seed, serialized GPU, raw-body gate before mapper/video",
+  "gates": {
+    "acceleration_ratio_max": 2.0,
+    "assigned_angle_mde_deg": 0.5,
+    "duplicate_rate_max": 0.1,
+    "jerk_ratio_max": 2.0,
+    "phrase_mde_m": 0.03,
+    "speed_ratio_max": 1.5,
+    "standardized_mde": 0.05
+  },
+  "methods": [
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "conditional-PNS ranking over support-matched local/mean replacements",
+      "mode": "diagnostic_only",
+      "name": "FANS",
+      "paper_ids": [
+        "arXiv:2402.08845"
+      ],
+      "reason": "No training claim; matched forward interventions already exist."
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "hidden-state donor interchange with target Cause/off-target Isolate",
+      "mode": "diagnostic_only",
+      "name": "RAVEL/MDAS",
+      "paper_ids": [
+        "arXiv:2402.17700"
+      ],
+      "reason": "Interchange evaluation, not a LightSem loss or checkpoint recipe."
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "corruption/random-location/time-shift controls",
+      "mode": "diagnostic_only",
+      "name": "activation_patching",
+      "paper_ids": [
+        "arXiv:2309.16042"
+      ],
+      "reason": "Evaluation protocol, not a trainable model."
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--freeze-incumbent"
+      ],
+      "fusion": "role_specialized",
+      "implementation": "native role-specialized branches as timbre/event/tempo-style factor control",
+      "mode": "trainable_adaptation",
+      "name": "MOSPA",
+      "paper_ids": [
+        "arXiv:2507.11949v2"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--train-backbone",
+        "--raw-prior-weight",
+        "1.0"
+      ],
+      "fusion": "concat",
+      "implementation": "bounded native concat adapter with raw prior",
+      "mode": "trainable_adaptation",
+      "name": "EDGE",
+      "paper_ids": [
+        "arXiv:2211.10658v2"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--train-backbone",
+        "--counterfactual-weight",
+        "1.0"
+      ],
+      "fusion": "dual_cross_attention",
+      "implementation": "native dual cross-attention aligned-context pilot",
+      "mode": "trainable_adaptation",
+      "name": "MoMu-Diffusion",
+      "paper_ids": [
+        "arXiv:2411.01805v1"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--train-backbone",
+        "--raw-prior-weight",
+        "1.0"
+      ],
+      "fusion": "gated_residual",
+      "implementation": "gated residual diffusion-style native conditioning",
+      "mode": "trainable_adaptation",
+      "name": "Listen-Denoise-Action",
+      "paper_ids": [
+        "arXiv:2211.09707v2"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--train-backbone",
+        "--counterfactual-weight",
+        "1.5"
+      ],
+      "fusion": "role_specialized",
+      "implementation": "role-specialized hierarchical phrase/detail proxy",
+      "mode": "trainable_adaptation",
+      "name": "DanceMeld",
+      "paper_ids": [
+        "arXiv:2401.10242v1"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--freeze-incumbent",
+        "--temporal-adapter",
+        "--train-temporal-adapter",
+        "--temporal-adapter-scale",
+        "0.1"
+      ],
+      "fusion": "concat",
+      "implementation": "coarse-to-fine primitive proxy via bounded temporal adapter",
+      "mode": "trainable_adaptation",
+      "name": "Lodge",
+      "paper_ids": [
+        "arXiv:2403.10518v3"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--freeze-incumbent",
+        "--temporal-adapter",
+        "--train-temporal-adapter",
+        "--temporal-adapter-scale",
+        "0.1"
+      ],
+      "fusion": "role_specialized",
+      "implementation": "tempo/beat expert proxy via role branches plus temporal adapter",
+      "mode": "trainable_adaptation",
+      "name": "TempoMoE",
+      "paper_ids": [
+        "arXiv:2512.18804v1"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--freeze-incumbent",
+        "--temporal-adapter",
+        "--train-temporal-adapter",
+        "--temporal-adapter-scale",
+        "0.1",
+        "--counterfactual-weight",
+        "0.5"
+      ],
+      "fusion": "dual_cross_attention",
+      "implementation": "beat-jitter/contact proxy via causal temporal adapter",
+      "mode": "trainable_adaptation",
+      "name": "MotionBeat",
+      "paper_ids": [
+        "arXiv:2510.13244v2"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "extra_args": [
+        "--freeze-incumbent",
+        "--temporal-adapter",
+        "--train-temporal-adapter",
+        "--temporal-energy-gate",
+        "--temporal-adapter-scale",
+        "0.1"
+      ],
+      "fusion": "concat",
+      "implementation": "strictly causal rhythm/phase proxy with energy gate and temporal adapter",
+      "mode": "trainable_adaptation",
+      "name": "DiscoForcing",
+      "paper_ids": [
+        "arXiv:2605.28491"
+      ]
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "global hue/value then fixture decomposition",
+      "mode": "blocked_missing_contract",
+      "name": "SeqLight",
+      "paper_ids": [
+        "arXiv:2605.03660"
+      ],
+      "reason": "No authenticated LightLayers train tensor/venue fixture labels in the current campaign root; frozen-body fixed-mapper diagnostics only."
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "event/section/palette readouts on fixed LightLayers",
+      "mode": "diagnostic_only",
+      "name": "Glow with the Flow",
+      "paper_ids": [
+        "arXiv:2602.08838"
+      ],
+      "reason": "Rule-based appearance decomposition; no causal moving-head training contract."
+    },
+    {
+      "citation_status": "canonical paper id resolved in PAPERS.json",
+      "implementation": "motion-weighted training-data attribution",
+      "mode": "deferred_not_applicable",
+      "name": "Motive",
+      "paper_ids": [
+        "arXiv:2601.08828"
+      ],
+      "reason": "Requires retraining-window attribution; cannot establish frozen-input causality and no retraining audit is authorized in this root."
+    },
+    {
+      "citation_status": "CausalMM canonical id resolved; MCD/DIME/CMI/CKA/Jacobian are method families, not a single paper title, so no fabricated paper id is used.",
+      "implementation": "CPU Jacobian/CMI/CKA/attention routing screens followed by matched interventions",
+      "mode": "diagnostic_only",
+      "name": "CausalMM/MCD/DIME/CMI/CKA/Jacobian",
+      "paper_ids": [
+        "arXiv:2410.04780v2"
+      ],
+      "reason": "Screening statistics only; no causal verdict without paired forward intervention."
+    }
+  ],
+  "native_train_manifest": "/root/lightsem/experiments/native_bf16_v7b/data/MANIFEST.json",
+  "protocol_id": "paper-derived-causal-audit-corrected-20261027-v1",
+  "schema": "lightsem.paper_method_suite.v1",
+  "seed": 7001
+}

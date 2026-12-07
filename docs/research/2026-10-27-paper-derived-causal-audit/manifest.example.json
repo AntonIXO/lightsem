@@ -1,0 +1,60 @@
+{
+  "schema": "lightsem.paper_causal.manifest.v1",
+  "protocol_id": "paper-derived-causal-audit-20261027-v1",
+  "fps": 30,
+  "seed": 7001,
+  "raw_safety": {
+    "speed_ratio": 1.5,
+    "acceleration_ratio": 2.0,
+    "jerk_ratio": 2.0
+  },
+  "dmx": {
+    "angle_unit": "degrees",
+    "angle_ranges_deg": [360.0, 180.0]
+  },
+  "gates": {
+    "root_relative_articulation_mde": 0.03,
+    "standardized_effect_mde": 0.05,
+    "assigned_angular_mde_deg": 0.5,
+    "max_duplicate_fixture_rate": 0.1
+  },
+  "papers": [
+    {"id": "arXiv:2402.08845", "claim_scope": "FANS PNS ranking only"},
+    {"id": "arXiv:2402.17700", "claim_scope": "distributed interchange design"},
+    {"id": "arXiv:2309.16042", "claim_scope": "patching controls"}
+  ],
+  "songs": {
+    "shpongle": {
+      "factual_body": "/mnt/lightsem-data/<run>/shpongle/body.npz",
+      "audio": "/mnt/lightsem-data/<run>/shpongle/audio_metrics.npz",
+      "provenance": {
+        "waveform_sha256": "<sha256>",
+        "feature_sha256": "<sha256>",
+        "checkpoint_sha256": "<sha256>",
+        "seed": 7001,
+        "mapper_id": "01",
+        "renderer_config_sha256": "<sha256>"
+      },
+      "interventions": {
+        "base92_mean_replace": {"body": "/mnt/lightsem-data/<run>/shpongle/base92_mean/body.npz"},
+        "rhythm_phase_remove": {"body": "/mnt/lightsem-data/<run>/shpongle/rhythm_phase/body.npz"}
+      }
+    },
+    "cure_for_me": {
+      "factual_body": "/mnt/lightsem-data/<run>/cure_for_me/body.npz",
+      "audio": "/mnt/lightsem-data/<run>/cure_for_me/audio_metrics.npz",
+      "provenance": {
+        "waveform_sha256": "<sha256>",
+        "feature_sha256": "<sha256>",
+        "checkpoint_sha256": "<sha256>",
+        "seed": 7001,
+        "mapper_id": "01",
+        "renderer_config_sha256": "<sha256>"
+      },
+      "interventions": {
+        "base92_mean_replace": {"body": "/mnt/lightsem-data/<run>/cure_for_me/base92_mean/body.npz"},
+        "rhythm_phase_remove": {"body": "/mnt/lightsem-data/<run>/cure_for_me/rhythm_phase/body.npz"}
+      }
+    }
+  }
+}

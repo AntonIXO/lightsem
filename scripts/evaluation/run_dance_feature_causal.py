@@ -357,11 +357,11 @@ def _pool_extra(extra: np.ndarray) -> np.ndarray:
     pad = bins * 15 - len(extra)
     padded = np.pad(extra, ((0, pad), (0, 0)))
     counts = np.minimum(15, len(extra) - np.arange(bins) * 15)[:, None]
-    return padded.reshape(bins, 15, EXTRA_DIM).sum(1) / counts
+    return padded.reshape(bins, 15, EXTRA_DIM).sum(1, dtype=np.float32) / counts
 
 
 def _prepare_generation(model, norms, base: np.ndarray, extra: np.ndarray, stereo: np.ndarray | None,
-                        stereo_norms, n: int, noise: Any):
+                        stereo_norms, n: int, noise: Any, *, effort_control=None, repertoire_control=None):
     import torch
     from lightsem.experiments.native_dynamics.dataset import CONTEXT_BINS
 
@@ -374,6 +374,8 @@ def _prepare_generation(model, norms, base: np.ndarray, extra: np.ndarray, stere
     planner_bins = max(CONTEXT_BINS, bins)
     coarse_raw = _pool_extra(extra)
     coarse_norm = (coarse_raw - extra_mean) / extra_std
+    if not np.isfinite(coarse_norm).all():
+        raise ValueError("Nonfinite pooled planner input")
     fine = torch.from_numpy(np.concatenate((base_norm, extra_norm), axis=1)).float()[None].to(device)
     coarse = torch.zeros((1, planner_bins, EXTRA_DIM), dtype=torch.float32, device=device)
     coarse[:, :bins] = torch.from_numpy(coarse_norm).float()[None].to(device)
@@ -399,8 +401,14 @@ def _prepare_generation(model, norms, base: np.ndarray, extra: np.ndarray, stere
         stereo_coarse[:, :bins] = torch.from_numpy(stereo_coarse_norm).float()[None].to(device)
         stereo_binding = {"stereo_context_sha256": array_sha(stereo), "stereo_dim": int(stereo.shape[1])}
     with torch.inference_mode():
+        options = {}
+        if effort_control is not None:
+            options["effort_control"] = effort_control
+        if repertoire_control is not None:
+            options["repertoire_control"] = repertoire_control
         native, plan = model.generate(fine, coarse, valid, indices, noise,
-                                      stereo_context=stereo_fine, coarse_stereo=stereo_coarse)
+                                      stereo_context=stereo_fine, coarse_stereo=stereo_coarse,
+                                      **options)
     return native, plan, base_norm, extra_norm, stereo_binding
 
 

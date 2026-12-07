@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Слепое сравнение танцев · LightSem</title>
+<style>
+:root{color-scheme:dark;--fg:#f0f3f6;--muted:#aebbc5;--line:#405261;--cyan:#a3ecd9;--bg:#101820}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.45 "Atkinson Hyperlegible Next",system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:clamp(20px,5vw,64px) 20px}header{display:flex;justify-content:space-between;color:var(--muted);margin-bottom:2rem}
+h1{font-size:clamp(30px,5vw,54px);font-weight:650;letter-spacing:-.045em;line-height:1.08;margin:.3em 0}
+p{max-width:68ch}button{font:inherit;color:var(--fg);background:#22313c;border:1px solid var(--line);border-radius:8px;padding:10px 17px;cursor:pointer}
+button:hover:not(:disabled),button:focus-visible{border-color:var(--cyan);outline:1px solid var(--cyan)}
+button:disabled{cursor:default;color:var(--muted)}.primary{background:var(--cyan);color:#162820;border:0;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:1.5rem 0 1rem}
+.pick{padding:0;overflow:hidden;text-align:left;background:#18202c}.pick .name{display:block;font-weight:650;padding:9px 15px}.pick canvas{display:block;width:100%;height:auto}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}progress{width:100%;accent-color:var(--cyan);height:6px;margin-bottom:15px}
+.note,#notice{color:var(--muted)}[hidden]{display:none!important}h2{font-size:1.2rem;margin-top:2rem}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:7px 14px 7px 0;text-align:left;border-bottom:1px solid var(--line)}
+td:last-child,th:last-child{text-align:right}
+@media(max-width:680px){.grid{grid-template-columns:1fr;gap:8px}.pick canvas{max-height:24vh;object-fit:contain}.pick .name{padding:4px 12px}header{margin-bottom:1rem}main{padding-top:16px}}
+</style>
+<main>
+  <header><span>LightSem · Слепое сравнение</span><span id="counter"></span></header>
+  <section id="intro">
+    <h1>Какой танец подходит к музыке?</h1>
+    <p>В каждом фрагменте показаны два танца V13. Один создан под звучащую песню, второй — под другую. Выберите, какой лучше совпадает с музыкой, или отметьте, что разницы не слышно.</p>
+    <p class="note">12 фрагментов по 8 секунд. Названия и правильное соответствие откроются в конце. Можно прерваться и вернуться к тому же раунду.</p>
+    <button class="primary" id="begin">Начать со звуком</button>
+  </section>
+  <section id="trial" hidden>
+    <h1>Какой танец подходит лучше?</h1>
+    <div class="grid">
+      <button class="pick" id="pickA" disabled><span class="name">Танец A</span><canvas id="a" width="512" height="240"></canvas></button>
+      <button class="pick" id="pickB" disabled><span class="name">Танец B</span><canvas id="b" width="512" height="240"></canvas></button>
+    </div>
+    <progress id="progress" max="8" value="0" aria-label="Прослушанная часть фрагмента"></progress>
+    <div class="controls">
+      <button id="play">Пауза</button><button id="again">Послушать сначала</button>
+      <button id="tie" disabled>Не слышу разницы</button>
+    </div>
+    <p id="notice" role="status" aria-live="polite"></p>
+  </section>
+  <section id="result" hidden>
+    <h1>Результат прослушивания</h1>
+    <p id="score"></p><p id="pairsResult"></p>
+    <table><thead><tr><th>Фрагмент</th><th>Саундтрек</th><th>Выбранный танец</th></tr></thead><tbody id="details"></tbody></table>
+    <p class="note">Это оценка двух конкретных песен одним слушателем. Ответы сохраняются в этом браузере.</p>
+    <div class="controls"><button class="primary" id="save">Скачать ответы</button><button id="reset">Пройти заново</button></div>
+  </section>
+  <video id="media" playsinline preload="auto" hidden></video>
+</main>
+<script type="application/json" id="inputs">__LIGHTSEM_INPUTS__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("inputs").textContent);
+const $ = id => document.getElementById(id);
+const media = $("media"), names = ["shpongle","cure_for_me"];
+const title = {shpongle:"Shpongle",cure_for_me:"AURORA — Cure For Me"};
+const storeKey = data.schema + "." + data.delivery_sha256;
+let experiment, generation = 0, heard = false, painting = 0, playing = false, loading = false;
+let sourceKey = null, active = null;
+const poseCache=new Map(), left=new Set([1,4,7,10,13,16,18,20]), right=new Set([2,5,8,11,14,17,19,21]);
+function clip(song,start){
+  const key=song+"/"+start;
+  if(!poseCache.has(key)){
+    const raw=atob(data.geometry.songs[song].clips[String(start)]);
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    poseCache.set(key,new Int16Array(bytes.buffer));
+  }
+  return poseCache.get(key);
+}
+function random(seed) {
+  let state = seed >>> 0;
+  return () => { state += 0x6D2B79F5; let t = Math.imul(state^(state>>>15),state|1);
+    t ^= t+Math.imul(t^(t>>>7),t|61); return ((t^(t>>>14))>>>0)/4294967296; };
+}
+function shuffled(arr,rng) {
+  const out = [...arr];
+  for(let i=out.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[out[i],out[j]]=[out[j],out[i]];}
+  return out;
+}
+function newSchedule() {
+  const seed=crypto.getRandomValues(new Uint32Array(1))[0], rng=random(seed);
+  const slots = names.flatMap(song=>shuffled([true,true,true,false,false,false],rng).map(
+    (ownA,i)=>({song,start:data.times[i],ownA})));
+  let schedule;
+  do {schedule=shuffled(slots,rng);} while(schedule.some((r,i)=>i>0 && r.start===schedule[i-1].start));
+  return {schema:"lightsem.blind.responses.v1",delivery:data.delivery_sha256,seed,
+          schedule,answers:[],started:new Date().toISOString()};
+}
+function remember(){try{localStorage.setItem(storeKey,JSON.stringify(experiment));}catch{}}
+function load(){
+  try {
+    const r=JSON.parse(localStorage.getItem(storeKey));
+    if(r?.delivery===data.delivery_sha256 && r.schedule?.length===12 && Array.isArray(r.answers)
+       && r.answers.length<=12 && r.schedule.every(x=>names.includes(x.song)&&data.times.includes(x.start)&&typeof x.ownA==="boolean"))return r;
+  }catch{}
+  return newSchedule();
+}
+experiment=load();
+function choices(on){for(const id of ["pickA","pickB","tie"])$(id).disabled=!on;}
+function draw(frame) {
+  if(!active)return;
+  const k=frame??Math.max(0,Math.min(data.duration*data.fps-1,Math.floor((media.currentTime-active.start)*data.fps)));
+  const other=names.find(s=>s!==active.song);
+  for(const [id,song] of [["a",active.ownA?active.song:other],["b",active.ownA?other:active.song]]){
+    const ctx=$(id).getContext("2d"), p=clip(song,active.start), parents=data.geometry.parents;
+    const base=k*parents.length*3;
+    ctx.fillStyle="#18202c";ctx.fillRect(0,0,512,240);
+    ctx.strokeStyle="#42515c";ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(8,data.geometry.floor_y_px);ctx.lineTo(504,data.geometry.floor_y_px);ctx.stroke();
+    ctx.lineWidth=3.5;ctx.lineCap="round";
+    for(const view of [0,1]){
+      for(let j=0;j<parents.length;j++){
+        const parent=parents[j];if(parent<0)continue;
+        ctx.strokeStyle=left.has(j)?"#73e0cd":right.has(j)?"#fcb971":"#d6e0eb";
+        ctx.beginPath();ctx.moveTo(p[base+parent*3+view],p[base+parent*3+2]);
+        ctx.lineTo(p[base+j*3+view],p[base+j*3+2]);ctx.stroke();
+      }
+      ctx.fillStyle="#d6e0eb";ctx.beginPath();ctx.arc(p[base+15*3+view],p[base+15*3+2],4,0,2*Math.PI);ctx.fill();
+    }
+  }
+}
+function stop(){cancelAnimationFrame(painting);playing=false;media.pause();$("play").textContent="Продолжить";}
+function animate(){
+  if(!playing||!active)return;
+  const elapsed=media.currentTime-active.start;
+  $("progress").value=Math.max(0,Math.min(data.duration,elapsed));
+  if(elapsed>=data.duration){stop();heard=true;choices(true);$("progress").value=data.duration;
+    $("play").textContent="Ещё раз";$("notice").textContent="Выберите A, B или «Не слышу разницы».";return;}
+  draw();painting=requestAnimationFrame(animate);
+}
+function waitFor(name) {
+  return new Promise((resolve,reject)=>{
+    function release(){clearTimeout(timer);media.removeEventListener(name,ok);media.removeEventListener("error",failed);}
+    function ok(){release();resolve();} function failed(){release();reject(new Error("Не удалось прочитать видео."));}
+    const timer=setTimeout(()=>{release();reject(new Error("Видеофайл не ответил."));},20000);
+    media.addEventListener(name,ok);media.addEventListener("error",failed);
+  });
+}
+async function playFromStart(restart=true) {
+  if(loading)return;
+  loading=true; const key=++generation;
+  try {
+    stop(); choices(false); $("notice").textContent="Загрузка фрагмента…";
+    if(sourceKey!==active.song || media.readyState<1 || media.error){
+      sourceKey=active.song;
+      const loaded=waitFor("loadedmetadata");
+      media.src=data.tracks[active.song].url; media.load(); await loaded;
+    }
+    if(restart || media.currentTime<active.start || media.currentTime>=active.start+data.duration){
+      if(Math.abs(media.currentTime-active.start)>.001 || media.seeking){
+        const ready=waitFor("seeked");media.currentTime=active.start;await ready;
+      }
+    }
+    if(key!==generation)return;
+    await media.play(); playing=true;$("play").textContent="Пауза";
+    $("notice").textContent="Слушайте фрагмент. Затем выберите более подходящий танец.";
+    choices(heard); animate();
+  } catch(e) {
+    stop();choices(heard);$("play").textContent="Воспроизвести";
+    $("notice").textContent="Откройте страницу рядом с папкой v13_grid и нажмите «Воспроизвести». "+e.message;
+  } finally {loading=false;}
+}
+function advance(){
+  if(experiment.answers.length===12){finish();return;}
+  active=experiment.schedule[experiment.answers.length];heard=false;choices(false);
+  $("intro").hidden=true;$("result").hidden=true;$("trial").hidden=false;
+  $("counter").textContent=(experiment.answers.length+1)+" / 12";$("progress").value=0;
+  draw(0);
+  playFromStart();
+}
+function respond(choice){
+  if(!active||!heard||loading)return;
+  const song=active.song, other=names.find(s=>s!==song);
+  const selected=choice==="tie"?null:((choice==="A")===active.ownA?song:other);
+  stop();experiment.answers.push({choice,selected,recorded:new Date().toISOString()});
+  remember();advance();
+}
+function summarize(){
+  const trials=experiment.schedule.map((r,i)=>({...r,...experiment.answers[i]}));
+  const scores=data.times.map(t=>trials.filter(r=>r.start===t)
+    .reduce((s,r)=>s+(r.selected===null?0:r.selected===r.song?1:-1),0));
+  const total=scores.reduce((a,b)=>a+b,0);
+  let exceed=0;
+  for(let bits=0;bits<(1<<scores.length);bits++){
+    const nullTotal=scores.reduce((s,v,i)=>s+((bits>>i)&1?-v:v),0);
+    if(nullTotal>=total)exceed++;
+  }
+  return {trials,own:trials.filter(r=>r.selected===r.song).length,ties:trials.filter(r=>!r.selected).length,
+          both:scores.filter(s=>s===2).length,paired_sign_randomization_p:exceed/(1<<scores.length),
+          scope:"One listener, two recordings, six matched excerpts; no population inference."};
+}
+function finish(){
+  stop();active=null;$("intro").hidden=true;$("trial").hidden=true;$("result").hidden=false;$("counter").textContent="12 / 12";
+  const r=summarize();$("score").textContent="Танец звучащей песни выбран "+r.own+" раз из 12. Выбор другой песни: "+(12-r.own-r.ties)+". Без различия: "+r.ties+".";
+  $("pairsResult").textContent="В "+r.both+" из 6 пар фрагментов вы выбрали свой танец для каждой из двух песен.";
+  $("details").replaceChildren();
+  for(const t of r.trials){
+    const tr=document.createElement("tr");
+    const stamp=Math.floor(t.start/60)+":"+String(t.start%60).padStart(2,"0");
+    for(const v of [stamp,title[t.song],t.selected?title[t.selected]:"Без различия"]){const td=document.createElement("td");td.textContent=v;tr.append(td);}
+    $("details").append(tr);
+  }
+}
+$("begin").onclick=()=>{remember();advance();};
+$("play").onclick=()=>{if(loading)return;if(playing){stop();$("notice").textContent="Пауза.";}else playFromStart(!active||media.currentTime>=active.start+data.duration);};
+$("again").onclick=()=>playFromStart();
+$("pickA").onclick=()=>respond("A");$("pickB").onclick=()=>respond("B");$("tie").onclick=()=>respond("tie");
+$("save").onclick=()=>{
+  const blob=new Blob([JSON.stringify({...experiment,summary:summarize()},null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="lightsem-listening.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$("reset").onclick=()=>{experiment=newSchedule();remember();$("result").hidden=true;$("intro").hidden=false;$("counter").textContent="";};
+document.addEventListener("keydown",e=>{if($("trial").hidden||e.repeat)return;
+  if(e.key==="1")respond("A");if(e.key==="2")respond("B");if(e.key==="0")respond("tie");});
+document.addEventListener("visibilitychange",()=>{if(document.hidden && playing){stop();$("notice").textContent="Пауза."; }});
+if(experiment.answers.length===12)finish();
+else if(experiment.answers.length){$("begin").textContent="Продолжить · "+(experiment.answers.length+1)+" / 12";}
+</script>
+</html>

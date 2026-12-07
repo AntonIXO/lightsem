@@ -1,0 +1,40 @@
+{
+  "files": {
+    "docs/research/2026-10-27-paper-derived-causal-audit/PAPERS.json": "1b0981abd4a475eba35fd983a19025b502de5ad8cac68a4b3bedb1e0db20007f",
+    "docs/research/2026-10-27-paper-derived-causal-audit/PROTOCOL.json": "3bb1df0595baac54f4c8fcfc3c5fdcddf78e704274ab025ae659759068479283",
+    "docs/research/2026-10-27-paper-derived-causal-audit/README.md": "210526575aa90275f01d8bf74305ff5e3f34c6da013b66e0af3864e959f62dcc",
+    "docs/research/2026-10-27-paper-derived-causal-audit/manifest.example.json": "7fe044c3ebe864ad19e91385249f027a758d52e26d6460f2e13c940811992071",
+    "lightsem/eval/causal_attribution.py": "f5a03087a26fbfc5b6255ebf7535ee3fd7cecc0ea91ced21817b9c15a1c794e4",
+    "scripts/evaluation/run_dance_feature_causal.py": "a74a18513e7b213e9b02c4d97793f2b1948c623e2871c83f92d93001cdc137da",
+    "scripts/evaluation/run_paper_derived_causal.py": "c9d66513bb846290e12b9407b97cb17e69ca62cf37d20383223c50008bd1cb4a",
+    "tests/test_causal_attribution.py": "73f5d5a718775470019759f110701f11891e75131591d9ad486605895b2f982c",
+    "tests/test_paper_causal_native_arms.py": "c8475a739516b7367d4e4a62db785cf7df067af0d334ac375c32248f4458e1cb"
+  },
+  "protocol_id": "paper-derived-causal-audit-20261027-v1",
+  "schema": "lightsem.paper_causal.implementation_status.v1",
+  "scope": "Implementation and CPU/synthetic validation only; no native generation or DMX/video artifacts.",
+  "stage0": {
+    "blocking_reason": "No explicitly authorized Cure For Me waveform matching the pinned hash-bound source; available converted/local files have different SHA256.",
+    "cpu_contract": "pass",
+    "fresh_two_song_waveform_features": "blocked",
+    "gpu_started": false,
+    "promotion_attempted": false,
+    "retraining_started": false,
+    "targeted_tests": "52 passed, 20 subtests passed"
+  },
+  "status": "implemented_stage0_blocked",
+  "vault": {
+    "papers": [
+      "fans-2024",
+      "ravel-2024",
+      "activation-patching-best-practices-2023",
+      "mospa-2025",
+      "discoforcing-2026",
+      "seqlight-2026",
+      "glow-with-flow-2026",
+      "motive-2026"
+    ],
+    "problem": "lightsem-causal-feature-influence-20261026",
+    "runbook": "runbook-paper-derived-causal-audit-20261027"
+  }
+}

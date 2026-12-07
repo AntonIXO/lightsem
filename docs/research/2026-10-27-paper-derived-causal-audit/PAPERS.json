@@ -1,0 +1,18 @@
+[
+  {"id": "arXiv:2402.08845", "title": "Feature Attribution with Necessity and Sufficiency via Dual-stage Perturbation Test for Causal Explanation", "role": "conditional PNS ranking; not a final causal verdict"},
+  {"id": "arXiv:2402.17700", "title": "RAVEL: Evaluating Interpretability Methods on Disentangling Language Model Representations", "role": "distributed representation and interchange design"},
+  {"id": "arXiv:2309.16042", "title": "Towards Best Practices of Activation Patching in Language Models: Metrics and Methods", "role": "corruption and metric controls"},
+  {"id": "arXiv:2507.11949v2", "title": "MOSPA: Human Motion Generation Driven by Spatial Audio", "role": "factorized intervention inspiration; not disentanglement evidence"},
+  {"id": "arXiv:2211.10658v2", "title": "EDGE: Editable Dance Generation From Music", "role": "music-conditioned diffusion/editing adaptation; LightSem pilot uses bounded native adapter"},
+  {"id": "arXiv:2411.01805v1", "title": "MoMu-Diffusion: On Learning Long-Term Motion-Music Synchronization and Correspondence", "role": "cross-modal aligned latent/diffusion adaptation; pilot uses native cross-attention"},
+  {"id": "arXiv:2211.09707v2", "title": "Listen, Denoise, Action! Audio-Driven Motion Synthesis with Diffusion Models", "role": "causal diffusion/conformer adaptation; pilot uses native gated residual"},
+  {"id": "arXiv:2401.10242v1", "title": "DanceMeld: Unraveling Dance Phrases with Hierarchical Latent Codes for Music-to-Dance Synthesis", "role": "hierarchical phrase/detail adaptation; pilot uses role-specialized native branches"},
+  {"id": "arXiv:2403.10518v3", "title": "Lodge: A Coarse to Fine Diffusion Network for Long Dance Generation Guided by the Characteristic Dance Primitives", "role": "primitive/coarse-to-fine adaptation; pilot uses temporal adapter"},
+  {"id": "arXiv:2512.18804v1", "title": "Tempo as the Stable Cue: Hierarchical Mixture of Tempo and Beat Experts for Music to 3D Dance Generation", "role": "tempo/beat expert routing adaptation; pilot uses temporal adapter and role branches"},
+  {"id": "arXiv:2510.13244v2", "title": "MotionBeat: Motion-Aligned Music Representation via Embodied Contrastive Learning and Bar-Equivariant Contact-Aware Encoding", "role": "beat-jitter/contact-aware representation adaptation; pilot uses causal temporal adapter"},
+  {"id": "arXiv:2410.04780v2", "title": "Mitigating Modality Prior-Induced Hallucinations in Multimodal Large Language Models via Deciphering Attention Causality", "role": "CausalMM counterfactual attention screening; no native LightSem training contract"},
+  {"id": "arXiv:2605.28491", "title": "DiscoForcing: A Unified Framework for Real-Time Audio-Driven Character Control with Diffusion Forcing", "role": "causal latency and rhythm/phase control"},
+  {"id": "arXiv:2605.03660", "title": "Stage Light is Sequence^2: Multi-Light Control via Imitation Learning", "role": "global color versus venue fixture decomposition"},
+  {"id": "arXiv:2602.08838", "title": "Glow with the Flow: AI-Assisted Creation of Ambient Lightscapes for Music Videos", "role": "event/section/palette descriptive decomposition"},
+  {"id": "arXiv:2601.08828", "title": "Motion Attribution for Video Generation", "role": "future retraining data attribution only"}
+]

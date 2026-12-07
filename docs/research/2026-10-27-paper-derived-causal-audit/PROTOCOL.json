@@ -1,0 +1,50 @@
+{
+  "schema": "lightsem.paper_causal.protocol.v1",
+  "protocol_id": "paper-derived-causal-audit-20261027-v1",
+  "status": "implementation_only",
+  "scope": "Frozen-input causal audit before any retraining or promotion",
+  "pipeline": "own-song waveform -> frozen MuQ/Base92 -> native C raw 30Hz body -> mapper-01/LightLayers -> decoded 40Hz DMX",
+  "songs": ["shpongle", "cure_for_me"],
+  "seed_policy": "one serialized seed; fixed noise and clock across paired arms",
+  "raw_safety": {
+    "speed_ratio_max": 1.5,
+    "acceleration_ratio_max": 2.0,
+    "jerk_ratio_max": 2.0,
+    "pre_mapper_required": true,
+    "unsafe_action": "quarantine and do not map/render"
+  },
+  "mde": {
+    "root_relative_articulation_m": 0.03,
+    "standardized_effect": 0.05,
+    "assigned_angular_dmx_deg": 0.5,
+    "duplicate_fixture_rate_max": 0.1
+  },
+  "interventions": [
+    "support_matched_local_replace",
+    "support_matched_train_mean_replace",
+    "factual_donor_interchange",
+    "rhythm_phase_vs_event_timbre_style",
+    "same_bpm_donor",
+    "circular_time_shift",
+    "beat_jitter",
+    "fixed_body_lightlayers_retain_remove",
+    "assigned_limb_mapper_patch"
+  ],
+  "screening_only": ["jacobian", "CMI", "CKA", "attention_routing", "FANS_PNS"],
+  "required_endpoints": [
+    "root_relative_body",
+    "raw_speed_acceleration_jerk",
+    "phrase_motif_hold_contact",
+    "decoded_angular_pan_tilt",
+    "rgb",
+    "luma",
+    "brightness",
+    "events",
+    "saturation",
+    "inactivity",
+    "exact_duplicates"
+  ],
+  "gpu_policy": "No multihour retraining until authenticated two-song waveform/features and frozen intervention gates pass",
+  "forbidden": ["autonomous_motion", "reused_body", "soundtrack_swap", "posthoc_smoothing", "retiming", "fixture_caps"],
+  "paper_claim_boundary": "Paper metadata informs intervention design; LightSem causality requires matched forward outputs"
+}
