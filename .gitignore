@@ -1,8 +1,11 @@
 # Bulk data and generated artifacts live on /mnt or are rebuildable from the
-# cache scripts; see CLAUDE.md. Curated records under experiments/ are tracked.
+# cache scripts; see AGENTS.md. Curated records under experiments/ are tracked.
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+/.serena/
+/.claude/scheduled_tasks.lock
 
 # Local runtime environments and external data mounts are not repository
 # artifacts.  Keep them out of commits even when they are created at the repo
@@ -19,6 +22,18 @@ __pycache__/
 
 # New transient runs. Historical campaign records live under experiments/.
 /runs/
+/outputs/
+/scratch_data_inventory_audio_light_foundation.json
+
+# Raw historical run output (not the adjacent research notes or source).
+/experiments/**/*.log
+/experiments/**/*.pid
+/experiments/**/*.partial
+/experiments/**/gpu.lock
+/experiments/legacy/misc/outputs/logs/*.txt
+/experiments/legacy/misc/outputs/logs/claude_latest_*.md
+/experiments/2026-09-10-motion/outputs/loose/dance_summary_probe_20260910T213429Z.json
+/experiments/2026-09-10-motion/outputs/loose/dance_source_*.html
 
 # Large media and generated arrays in campaign output folders.
 *.mp4
@@ -30,11 +45,15 @@ __pycache__/
 *.npy
 *.jpg
 *.jpeg
-!/experiments/legacy/misc/outputs/root/probe1_results.npy
 
 # Model weights downloaded at run time
 *.pt
+*.pth
+*.ckpt
+*.safetensors
 *.onnx
+*.plan
+*.engine
 
 # Serialised arrays
 *.npz

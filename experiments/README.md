@@ -1,6 +1,6 @@
 # Experiment archive
 
-Campaign directories group preserved `records/` and any repository-local `outputs/`. Large data and checkpoint roots under `/mnt/lightsem-data/experiments/lightsem/` remain in place.
+Campaign directories group preserved `records/` and curated repository-local reports. Large data and checkpoint roots under `/mnt/lightsem-data/experiments/lightsem/` remain in place. TensorRT engines, raw logs and bulk exports are local artifacts, not tracked inputs. Files removed from the current tree remain available in the pre-cleanup commit `68897c1d24acc495f78e4669d99f243f88f7bb95`.
 
 | Campaign | Start here |
 | --- | --- |

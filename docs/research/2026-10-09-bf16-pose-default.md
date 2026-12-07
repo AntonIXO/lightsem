@@ -6,6 +6,15 @@ stage and keeps the HumanArt YOLOX-m detector on CUDA ONNX. The default engine
 is external to git and is authenticated by
 `configs/pose_extraction/baseline.json`.
 
+On a fresh checkout, provide the authenticated engine at the configured path or
+set `RTMPOSE_BF16_ENGINE` to its local path. To recover the exact historical build
+at the configured repository-relative location when the file is absent:
+
+```bash
+git restore --source=68897c1d24acc495f78e4669d99f243f88f7bb95 --worktree -- \
+  experiments/pose_bf16_20261009/rtmpose_m_autocast_bf16.plan
+```
+
 The explicit legacy/reference override is:
 
 ```bash
